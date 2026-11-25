@@ -22,6 +22,68 @@ import wave
 import xml.etree.ElementTree as ET
 import zipfile
 
+
+def _as_gio_file(location):
+    import gi
+
+    gi.require_version("Gio", "2.0")
+    from gi.repository import Gio
+
+    if isinstance(location, pathlib.Path):
+        return Gio.File.new_for_path(str(location))
+    if isinstance(location, str):
+        return Gio.File.new_for_uri(location) if "://" in location else Gio.File.new_for_path(location)
+    return location
+
+
+def _location_from_input(location):
+    if isinstance(location, pathlib.Path):
+        return location.expanduser()
+    if isinstance(location, str):
+        if "://" not in location:
+            return pathlib.Path(location).expanduser()
+        location = _as_gio_file(location)
+    if hasattr(location, "get_uri") and hasattr(location, "query_info"):
+        local_path = location.get_path()
+        return pathlib.Path(local_path) if local_path else location
+    raise TypeError(f"Lokasi tidak didukung: {location!r}")
+
+
+def _location_uri(location) -> str:
+    if isinstance(location, pathlib.Path):
+        return location.resolve().as_uri()
+    return location.get_uri()
+
+
+def _location_display(location) -> str:
+    if isinstance(location, pathlib.Path):
+        return str(location)
+    return location.get_uri()
+
+
+def _location_name(location) -> str:
+    if isinstance(location, pathlib.Path):
+        return location.name
+    return location.get_basename() or location.get_parse_name()
+
+
+def _location_parent(location):
+    if isinstance(location, pathlib.Path):
+        return location.parent
+    return location.get_parent() or location
+
+
+def _location_is_dir(location) -> bool:
+    if isinstance(location, pathlib.Path):
+        return location.is_dir()
+    import gi
+
+    gi.require_version("Gio", "2.0")
+    from gi.repository import Gio
+
+    return location.query_file_type(Gio.FileQueryInfoFlags.NONE, None) == Gio.FileType.DIRECTORY
+
+
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".svg"}
 VIDEO_EXTS = {".mp4", ".mkv", ".avi", ".webm", ".mov", ".m4v", ".wmv"}
 AUDIO_EXTS = {".mp3", ".flac", ".ogg", ".m4a", ".wav", ".opus"}
@@ -524,11 +586,58 @@ def guess_icon_and_type(path: pathlib.Path, is_dir: bool) -> tuple[str, str]:
 
 
 def list_directory(
-    path: pathlib.Path,
+    path,
     show_hidden: bool = False,
     sort_by: str = "name",
     descending: bool = False,
 ) -> list[dict[str, object]]:
+    if not isinstance(path, pathlib.Path):
+        import gi
+
+        gi.require_version("Gio", "2.0")
+        from gi.repository import Gio
+
+        attributes = "standard::name,standard::type,standard::size,standard::content-type,time::modified"
+        enumerator = path.enumerate_children(attributes, Gio.FileQueryInfoFlags.NONE, None)
+        items = []
+        try:
+            while info := enumerator.next_file(None):
+                name = info.get_name()
+                if not show_hidden and name.startswith("."):
+                    continue
+                is_dir = info.get_file_type() == Gio.FileType.DIRECTORY
+                size_bytes = 0 if is_dir else info.get_size()
+                mtime_ts = info.get_attribute_uint64("time::modified")
+                mtime = datetime.datetime.fromtimestamp(mtime_ts).strftime("%d/%m/%Y %H:%M") if mtime_ts else "-"
+                icon, ftype = guess_icon_and_type(pathlib.Path(name), is_dir)
+                child = path.get_child(name)
+                items.append({
+                    "name": name,
+                    "path": child.get_uri(),
+                    "is_dir": is_dir,
+                    "icon": icon,
+                    "type": ftype,
+                    "size_bytes": size_bytes,
+                    "size": "" if is_dir else format_size(size_bytes),
+                    "mtime_ts": mtime_ts,
+                    "mtime": mtime,
+                })
+        finally:
+            enumerator.close(None)
+
+        if sort_by == "mtime":
+            key_fn = lambda x: (not bool(x["is_dir"]), float(x["mtime_ts"]))
+        elif sort_by == "size":
+            key_fn = lambda x: (not bool(x["is_dir"]), int(x["size_bytes"]), str(x["name"]).lower())
+        elif sort_by == "type":
+            key_fn = lambda x: (not bool(x["is_dir"]), str(x["type"]).lower(), str(x["name"]).lower())
+        else:
+            key_fn = lambda x: (not bool(x["is_dir"]), str(x["name"]).lower())
+        items.sort(key=key_fn, reverse=descending)
+        if descending:
+            items = [x for x in items if x["is_dir"]] + [x for x in items if not x["is_dir"]]
+        return items
+
     items: list[dict[str, object]] = []
     if not path.is_dir():
         return items
@@ -649,6 +758,17 @@ def trash_item(target: pathlib.Path) -> bool:
         return bool(Gio.File.new_for_path(str(target)).trash(None))
     except Exception:
         return False
+
+
+def move_to_trash(targets: list[pathlib.Path]) -> tuple[list[pathlib.Path], list[pathlib.Path]]:
+    moved: list[pathlib.Path] = []
+    failed: list[pathlib.Path] = []
+    for target in targets:
+        if trash_item(target):
+            moved.append(target)
+        else:
+            failed.append(target)
+    return moved, failed
 
 
 def compress_to_zip(sources: list[pathlib.Path], dst_dir: pathlib.Path, archive_name: str = "arsip.zip") -> pathlib.Path:
@@ -813,8 +933,9 @@ class UndoStack:
     def undo(self) -> str | None:
         if not self._undo:
             return None
-        entry = self._undo.pop()
+        entry = self._undo[-1]
         entry[1]()
+        self._undo.pop()
         if entry[2]:
             self._redo.append(entry)
         return entry[0]
@@ -822,8 +943,9 @@ class UndoStack:
     def redo(self) -> str | None:
         if not self._redo:
             return None
-        entry = self._redo.pop()
+        entry = self._redo[-1]
         entry[2]()
+        self._redo.pop()
         self._undo.append(entry)
         return entry[0]
 
@@ -911,6 +1033,72 @@ def run_gui(start_dir: str | None = None) -> int:
         padding: 3px 8px;
         background-color: rgba(255, 255, 255, 0.04);
     }
+    .w11-top-tabbar {
+        padding: 6px 8px 0px 8px;
+        background-color: rgba(0, 0, 0, 0.18);
+    }
+    .w11-tab-pill {
+        padding: 5px 10px;
+        border-radius: 8px 8px 0px 0px;
+        background-color: rgba(255, 255, 255, 0.04);
+        border: 1px solid rgba(255, 255, 255, 0.07);
+        border-bottom: none;
+    }
+    .w11-tab-pill-active {
+        padding: 5px 10px;
+        border-radius: 8px 8px 0px 0px;
+        background-color: rgba(255, 255, 255, 0.13);
+        border: 1px solid rgba(255, 255, 255, 0.18);
+        border-top: 2px solid #E2231A;
+        border-bottom: none;
+    }
+    .w11-home-hub {
+        padding: 16px 20px;
+    }
+    .w11-qa-card {
+        border-radius: 8px;
+        padding: 10px 14px;
+        background-color: rgba(255, 255, 255, 0.05);
+        border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .w11-qa-card:hover {
+        background-color: rgba(255, 255, 255, 0.11);
+        border-color: rgba(226, 35, 26, 0.45);
+    }
+    .w11-recent-row {
+        border-radius: 6px;
+        padding: 5px 10px;
+    }
+    .w11-recent-row:hover {
+        background-color: rgba(255, 255, 255, 0.08);
+    }
+    .w11-ctx-box {
+        padding: 6px;
+    }
+    .w11-ctx-strip {
+        padding: 2px 4px 6px 4px;
+    }
+    .w11-ctx-strip button {
+        min-width: 34px;
+        min-height: 30px;
+        border-radius: 6px;
+    }
+    .w11-ctx-strip button:hover {
+        background-color: rgba(255, 255, 255, 0.12);
+    }
+    .w11-ctx-item {
+        border-radius: 6px;
+        padding: 6px 10px;
+        border: none;
+        background-color: transparent;
+    }
+    .w11-ctx-item:hover {
+        background-color: rgba(255, 255, 255, 0.11);
+    }
+    .w11-ctx-shortcut {
+        opacity: 0.60;
+        font-size: 8.5pt;
+    }
     """
     provider = Gtk.CssProvider()
     provider.load_from_data(CSS)
@@ -961,17 +1149,20 @@ def run_gui(start_dir: str | None = None) -> int:
         return dialog.run()
 
     class ExplorerTab:
-        def __init__(self, win: "Win11Explorer", initial: pathlib.Path):
+        def __init__(self, win: "Win11Explorer", initial):
             self.win = win
-            self.current = initial if initial.is_dir() else pathlib.Path.home()
-            self.back_stack: list[pathlib.Path] = []
-            self.forward_stack: list[pathlib.Path] = []
+            initial = _location_from_input(initial)
+            self.current = initial if _location_is_dir(initial) else pathlib.Path.home()
+            self.back_stack = []
+            self.forward_stack = []
             self.filter_text = ""
             self._load_gen = 0
             self._monitor = None
+            self._Debounce_id = 0
             self._debounce_id = 0
             self._search_cancel: threading.Event | None = None
             self.in_recursive_search = False
+            self.is_home_hub = False
 
             self.store = Gtk.ListStore(
                 GdkPixbuf.Pixbuf, str, str, str, str, str, bool, int, GdkPixbuf.Pixbuf
@@ -1025,8 +1216,16 @@ def run_gui(start_dir: str | None = None) -> int:
             sc_grid.add(self.icon_view)
             self.stack.add_named(sc_grid, "grid")
 
+            # Windows 11 Home Hub View (Quick Access + Favorites + Recent)
+            self.home_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+            self.home_box.get_style_context().add_class("w11-home-hub")
+            sc_home = Gtk.ScrolledWindow()
+            sc_home.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+            sc_home.add(self.home_box)
+            self.stack.add_named(sc_home, "home")
+
             self.widget = self.stack
-            self.tab_label = Gtk.Label(label=self.current.name or "/")
+            self.tab_label = Gtk.Label(label=_location_name(self.current) or "/")
 
         def _wire_dnd(self, widget):
             actions = Gdk.DragAction.COPY | Gdk.DragAction.MOVE
@@ -1049,11 +1248,11 @@ def run_gui(start_dir: str | None = None) -> int:
         def _on_drag_data_get(self, _w, _ctx, selection, _info, _time):
             sel = self.selected_paths()
             if sel:
-                selection.set_uris([p.resolve().as_uri() for p in sel])
+                selection.set_uris([_location_uri(p) for p in sel])
 
         def _on_drag_data_received(self, _w, ctx, x, y, selection, _info, _time):
             uris = selection.get_uris()
-            sources = [pathlib.Path(urllib.parse.unquote(urllib.parse.urlparse(u).path)) for u in uris if u.startswith("file://")]
+            sources = [_location_from_input(u) for u in uris]
             if not sources:
                 return
             dst = self.current
@@ -1061,18 +1260,21 @@ def run_gui(start_dir: str | None = None) -> int:
             if self.win.view_mode == "grid":
                 tp = self.icon_view.get_path_at_pos(x, y)
                 if tp is not None and self.filter_model[tp][6]:
-                    dst = pathlib.Path(self.filter_model[tp][5])
+                    dst = _location_from_input(self.filter_model[tp][5])
             else:
                 info = self.tree.get_path_at_pos(x, y)
                 if info is not None and self.filter_model[info[0]][6]:
-                    dst = pathlib.Path(self.filter_model[info[0]][5])
+                    dst = _location_from_input(self.filter_model[info[0]][5])
+            if not isinstance(dst, pathlib.Path) or any(not isinstance(p, pathlib.Path) for p in sources):
+                self.win._set_status("Transfer ke atau dari akun jaringan belum tersedia.")
+                return
             mode = "copy" if (ctx.get_selected_action() == Gdk.DragAction.COPY) else "cut"
             self.win._transfer_async(mode, sources, dst)
 
         def _start_monitor(self):
             self.stop_monitor()
             try:
-                gfile = Gio.File.new_for_path(str(self.current))
+                gfile = _as_gio_file(self.current)
                 self._monitor = gfile.monitor_directory(Gio.FileMonitorFlags.NONE, None)
                 self._monitor.connect("changed", self._on_dir_changed)
             except Exception:
@@ -1113,21 +1315,165 @@ def run_gui(start_dir: str | None = None) -> int:
                 self._search_cancel = None
             self.in_recursive_search = False
 
-        def navigate(self, target: pathlib.Path, push_history: bool = True):
-            if not target.is_dir():
-                self.win._set_status(f"Folder tidak ditemukan: {target}")
-                return
+        def navigate_home_hub(self, push_history: bool = True):
             self.cancel_search()
-            resolved = target.resolve()
-            if push_history and resolved != self.current:
+            self.stop_monitor()
+            if push_history and not self.is_home_hub:
                 self.back_stack.append(self.current)
                 self.forward_stack.clear()
+            self.is_home_hub = True
+            self.tab_label.set_text("Home")
+            self._populate_home_hub()
+            self.stack.set_visible_child_name("home")
+            if self.win._active_tab() is self:
+                self.win._sync_chrome_to_tab(self)
+                self.win._rebuild_top_tabbar()
+
+        def _populate_home_hub(self):
+            for ch in self.home_box.get_children():
+                self.home_box.remove(ch)
+
+            # 1. Quick Access (Akses Cepat) 3-column card grid
+            qa_hdr = Gtk.Label(xalign=0)
+            qa_hdr.set_markup("<b>▾  Akses Cepat</b>")
+            self.home_box.pack_start(qa_hdr, False, False, 0)
+
+            qa_grid = Gtk.Grid(column_spacing=12, row_spacing=10, column_homogeneous=True)
+            base_home = pathlib.Path.home()
+            qa_items = [
+                ("Desktop", "Desktop", base_home / "Desktop"),
+                ("Documents", "Documents", base_home / "Documents"),
+                ("Downloads", "Downloads", base_home / "Downloads"),
+                ("Pictures", "Pictures", base_home / "Pictures"),
+                ("Music", "Music", base_home / "Music"),
+                ("Videos", "Videos", base_home / "Videos"),
+            ]
+            for idx, (label, kind, target) in enumerate(qa_items):
+                card = Gtk.Button()
+                card.get_style_context().add_class("w11-qa-card")
+                row = Gtk.Box(spacing=12)
+                color = SIDEBAR_COLORS.get(kind, "#4CC2FF")
+                pb = svg_to_pixbuf(render_sidebar_icon_svg(kind, color), 38)
+                row.pack_start(Gtk.Image.new_from_pixbuf(pb), False, False, 0)
+                col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+                t_lbl = Gtk.Label(xalign=0)
+                t_lbl.set_markup(f"<b>{GLib.markup_escape_text(label)}</b>")
+                s_lbl = Gtk.Label(label="Tersimpan lokal  📌", xalign=0)
+                s_lbl.set_opacity(0.65)
+                col.pack_start(t_lbl, False, False, 0)
+                col.pack_start(s_lbl, False, False, 0)
+                row.pack_start(col, True, True, 0)
+                card.add(row)
+                card.connect("clicked", lambda _w, p=target: self.navigate(p))
+                qa_grid.attach(card, idx % 3, idx // 3, 1, 1)
+            self.home_box.pack_start(qa_grid, False, False, 2)
+
+            # 2. Favorites (Bookmark)
+            fv_hdr = Gtk.Label(xalign=0)
+            fv_hdr.set_markup("<b>▾  Favorit</b>")
+            self.home_box.pack_start(fv_hdr, False, False, 4)
+            bms = load_bookmarks()
+            if not bms:
+                empty_bm = Gtk.Label(label="Setelah kamu menandai folder favorit (Ctrl+D), daftarnya akan tampil di sini.", xalign=0)
+                empty_bm.set_opacity(0.60)
+                self.home_box.pack_start(empty_bm, False, False, 0)
+            else:
+                bm_grid = Gtk.Grid(column_spacing=10, row_spacing=8, column_homogeneous=True)
+                for idx, (lbl, bpath) in enumerate(bms):
+                    bcard = Gtk.Button()
+                    bcard.get_style_context().add_class("w11-qa-card")
+                    r = Gtk.Box(spacing=10)
+                    r.pack_start(Gtk.Image.new_from_pixbuf(self.win._get_folder_pixbuf(26)), False, False, 0)
+                    c = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+                    nl = Gtk.Label(xalign=0)
+                    nl.set_markup(f"<b>{GLib.markup_escape_text(lbl)}</b>")
+                    pl = Gtk.Label(label=str(bpath), xalign=0)
+                    pl.set_ellipsize(3)
+                    pl.set_opacity(0.60)
+                    c.pack_start(nl, False, False, 0)
+                    c.pack_start(pl, False, False, 0)
+                    r.pack_start(c, True, True, 0)
+                    bcard.add(r)
+                    bcard.connect("clicked", lambda _w, p=bpath: self.navigate(p))
+                    bm_grid.attach(bcard, idx % 3, idx // 3, 1, 1)
+                self.home_box.pack_start(bm_grid, False, False, 0)
+
+            # 3. Recent Files (File Terbaru)
+            rc_hdr = Gtk.Label(xalign=0)
+            rc_hdr.set_markup("<b>▾  Terbaru</b>")
+            self.home_box.pack_start(rc_hdr, False, False, 4)
+
+            recent_items = []
+            try:
+                mgr = Gtk.RecentManager.get_default()
+                for it in mgr.get_items():
+                    uri = it.get_uri()
+                    if uri and uri.startswith("file://"):
+                        lp = pathlib.Path(urllib.parse.unquote(urllib.parse.urlparse(uri).path))
+                        if lp.is_file():
+                            recent_items.append((it.get_modified(), lp))
+                recent_items.sort(key=lambda x: x[0], reverse=True)
+            except Exception:
+                pass
+
+            if not recent_items:
+                empty_rc = Gtk.Label(label="Setelah kamu membuka beberapa file, file terbaru akan ditampilkan di sini.", xalign=0)
+                empty_rc.set_opacity(0.60)
+                self.home_box.pack_start(empty_rc, False, False, 0)
+            else:
+                theme = Gtk.IconTheme.get_default()
+                rc_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+                for mtime_ts, fpath in recent_items[:12]:
+                    rbtn = Gtk.Button()
+                    rbtn.set_relief(Gtk.ReliefStyle.NONE)
+                    rbtn.get_style_context().add_class("w11-recent-row")
+                    row = Gtk.Box(spacing=10)
+                    icon_name, _ft = guess_icon_and_type(fpath, False)
+                    row.pack_start(Gtk.Image.new_from_pixbuf(self.win._load_theme_icon(theme, icon_name, 20)), False, False, 0)
+                    nl = Gtk.Label(label=fpath.name, xalign=0)
+                    nl.set_ellipsize(3)
+                    nl.set_size_request(240, -1)
+                    dt_str = datetime.datetime.fromtimestamp(mtime_ts).strftime("%d/%m/%Y %H:%M")
+                    dl = Gtk.Label(label=dt_str, xalign=0)
+                    dl.set_opacity(0.65)
+                    dl.set_size_request(130, -1)
+                    pl = Gtk.Label(label=str(fpath.parent), xalign=0)
+                    pl.set_ellipsize(3)
+                    pl.set_opacity(0.60)
+                    row.pack_start(nl, False, False, 0)
+                    row.pack_start(dl, False, False, 0)
+                    row.pack_start(pl, True, True, 0)
+                    rbtn.add(row)
+                    rbtn.connect("clicked", lambda _w, p=fpath: subprocess.Popen(["xdg-open", str(p)]))
+                    rc_box.pack_start(rbtn, False, False, 0)
+                self.home_box.pack_start(rc_box, False, False, 0)
+
+            self.home_box.show_all()
+
+        def navigate(self, target, push_history: bool = True):
+            target = _location_from_input(target)
+            try:
+                is_dir = _location_is_dir(target)
+            except GLib.Error as exc:
+                self.win._set_status(f"Tidak dapat membuka lokasi: {exc.message}")
+                return
+            if not is_dir:
+                self.win._set_status(f"Folder tidak ditemukan: {_location_display(target)}")
+                return
+            self.cancel_search()
+            resolved = target.resolve() if isinstance(target, pathlib.Path) else target
+            if push_history and (self.is_home_hub or _location_uri(resolved) != _location_uri(self.current)):
+                self.back_stack.append(self.current)
+                self.forward_stack.clear()
+            self.is_home_hub = False
             self.current = resolved
-            self.tab_label.set_text(self.current.name or "/")
+            self.tab_label.set_text(_location_name(self.current) or "/")
+            self.stack.set_visible_child_name(self.win.view_mode)
             self._start_monitor()
             self.reload()
             if self.win._active_tab() is self:
                 self.win._sync_chrome_to_tab(self)
+                self.win._rebuild_top_tabbar()
 
         def go_back(self):
             if self.back_stack:
@@ -1141,12 +1487,16 @@ def run_gui(start_dir: str | None = None) -> int:
 
         def reload(self):
             self.cancel_search()
-            items = list_directory(
-                self.current,
-                show_hidden=self.win.show_hidden,
-                sort_by=self.win.sort_by,
-                descending=self.win.sort_desc,
-            )
+            try:
+                items = list_directory(
+                    self.current,
+                    show_hidden=self.win.show_hidden,
+                    sort_by=self.win.sort_by,
+                    descending=self.win.sort_desc,
+                )
+            except GLib.Error as exc:
+                self.win._set_status(f"Gagal membaca folder: {exc.message}")
+                items = []
             self._populate_items(items)
 
         def start_recursive_search(self, query: str):
@@ -1154,6 +1504,10 @@ def run_gui(start_dir: str | None = None) -> int:
             q = query.strip()
             if not q:
                 self.reload()
+                return
+            if not isinstance(self.current, pathlib.Path):
+                self.win._set_status("Pencarian rekursif akun jaringan belum tersedia; gunakan pencarian folder ini.")
+                self.filter_model.refilter()
                 return
             self.in_recursive_search = True
             cancel_ev = threading.Event()
@@ -1190,10 +1544,10 @@ def run_gui(start_dir: str | None = None) -> int:
             async_jobs: list[tuple[int, pathlib.Path]] = []
 
             for row_idx, it in enumerate(items):
-                full_path = pathlib.Path(str(it["path"]))
+                full_path = _location_from_input(str(it["path"]))
                 is_dir = bool(it["is_dir"])
                 icon_name = str(it["icon"])
-                ext = full_path.suffix.lower()
+                ext = pathlib.Path(_location_name(full_path)).suffix.lower()
 
                 if is_dir:
                     small_pb = folder_small
@@ -1201,7 +1555,7 @@ def run_gui(start_dir: str | None = None) -> int:
                 else:
                     small_pb = self.win._load_theme_icon(theme, icon_name, 20)
                     grid_pb = None
-                    if self.win.show_thumbnails:
+                    if self.win.show_thumbnails and isinstance(full_path, pathlib.Path):
                         if ext in IMAGE_EXTS:
                             try:
                                 grid_pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(str(full_path), grid_px, grid_px, True)
@@ -1250,23 +1604,19 @@ def run_gui(start_dir: str | None = None) -> int:
                 pass
             return False
 
-        def selected_paths(self) -> list[pathlib.Path]:
-            paths: list[pathlib.Path] = []
+        def selected_paths(self):
+            paths = []
             if self.win.view_mode == "grid":
                 for tp in self.icon_view.get_selected_items():
-                    paths.append(pathlib.Path(self.filter_model[tp][5]))
+                    paths.append(_location_from_input(self.filter_model[tp][5]))
             else:
                 model, rows = self.tree.get_selection().get_selected_rows()
                 for tp in rows:
-                    paths.append(pathlib.Path(model[tp][5]))
+                    paths.append(_location_from_input(model[tp][5]))
             return paths
 
         def _open_row(self, row):
-            target = pathlib.Path(row[5])
-            if row[6]:
-                self.navigate(target)
-            else:
-                subprocess.Popen(["xdg-open", str(target)])
+            self.win._open_location(_location_from_input(row[5]))
 
         def _on_tree_activated(self, _view, path, _col):
             self._open_row(self.filter_model[path])
@@ -1282,7 +1632,7 @@ def run_gui(start_dir: str | None = None) -> int:
             return False
 
     class Win11Explorer(Gtk.Window):
-        def __init__(self, initial: pathlib.Path):
+        def __init__(self, initial):
             self._is_root = os.geteuid() == 0
             super().__init__(title="FlowMint Files [ROOT]" if self._is_root else "FlowMint Files")
             self.set_default_size(1080, 620)
@@ -1321,24 +1671,31 @@ def run_gui(start_dir: str | None = None) -> int:
             root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
             self.add(root)
 
-            self._notebook = Gtk.Notebook()
-            self._notebook.set_scrollable(True)
-            self._notebook.connect("switch-page", self._on_tab_switched)
-            add_tab_btn = Gtk.Button.new_from_icon_name("tab-new-symbolic", Gtk.IconSize.MENU)
+            # Row 1: Windows 11 Top Tab Bar (spanning full window width at the very top)
+            self._top_tabbar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+            self._top_tabbar.get_style_context().add_class("w11-top-tabbar")
+            self._tab_pills_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+            self._top_tabbar.pack_start(self._tab_pills_box, False, False, 0)
+            add_tab_btn = Gtk.Button.new_from_icon_name("list-add-symbolic", Gtk.IconSize.MENU)
             add_tab_btn.set_relief(Gtk.ReliefStyle.NONE)
             add_tab_btn.set_tooltip_text("Tab Baru (Ctrl+T)")
-            add_tab_btn.connect("clicked", lambda _w: self.add_tab(self._active_tab().current))
-            add_tab_btn.show()
-            self._notebook.set_action_widget(add_tab_btn, Gtk.PackType.END)
+            add_tab_btn.connect("clicked", lambda _w: self.add_tab(self._active_tab().current, start_in_hub=self._active_tab().is_home_hub))
+            self._top_tabbar.pack_start(add_tab_btn, False, False, 2)
+            root.pack_start(self._top_tabbar, False, False, 0)
 
-            # Navigation & Breadcrumb Bar
+            self._notebook = Gtk.Notebook()
+            self._notebook.set_show_tabs(False)
+            self._notebook.set_show_border(False)
+            self._notebook.connect("switch-page", self._on_tab_switched)
+
+            # Navigation & Breadcrumb Bar (Row 3 — packed after Command Bar below)
             navbar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
             navbar.get_style_context().add_class("w11-navbar")
 
             self._back_btn = self._icon_btn("go-previous-symbolic", "Kembali (Alt+Left)", lambda _w: self._active_tab().go_back())
             self._fwd_btn = self._icon_btn("go-next-symbolic", "Maju (Alt+Right)", lambda _w: self._active_tab().go_forward())
-            self._up_btn = self._icon_btn("go-up-symbolic", "Naik satu folder", lambda _w: self._active_tab().navigate(self._active_tab().current.parent))
-            self._ref_btn = self._icon_btn("view-refresh-symbolic", "Muat Ulang (F5)", lambda _w: self._active_tab().reload())
+            self._up_btn = self._icon_btn("go-up-symbolic", "Naik satu folder", lambda _w: self._active_tab().navigate(_location_parent(self._active_tab().current)))
+            self._ref_btn = self._icon_btn("view-refresh-symbolic", "Muat Ulang (F5)", lambda _w: self._active_tab()._populate_home_hub() if self._active_tab().is_home_hub else self._active_tab().reload())
             for b in (self._back_btn, self._fwd_btn, self._up_btn, self._ref_btn):
                 navbar.pack_start(b, False, False, 0)
 
@@ -1371,10 +1728,7 @@ def run_gui(start_dir: str | None = None) -> int:
             self._search.connect("search-changed", self._on_search_changed)
             navbar.pack_end(self._search, False, False, 0)
 
-            root.pack_start(navbar, False, False, 0)
-            root.pack_start(Gtk.Separator(), False, False, 0)
-
-            # Sleek icon-only Command Bar
+            # Row 2: Windows 11 Command Bar (placed directly under Top Tab Bar, above Address/Navbar)
             cmdbar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
             cmdbar.get_style_context().add_class("w11-cmdbar")
 
@@ -1496,6 +1850,8 @@ def run_gui(start_dir: str | None = None) -> int:
 
             root.pack_start(cmdbar, False, False, 0)
             root.pack_start(Gtk.Separator(), False, False, 0)
+            root.pack_start(navbar, False, False, 0)
+            root.pack_start(Gtk.Separator(), False, False, 0)
 
             if self._is_root:
                 root_bar = Gtk.InfoBar()
@@ -1575,7 +1931,7 @@ def run_gui(start_dir: str | None = None) -> int:
             sbar.pack_end(self._icon_btn("view-list-symbolic", "Daftar Detail (Ctrl+Shift+5)", lambda _w: self._apply_view_preset(5)), False, False, 0)
             root.pack_start(sbar, False, False, 0)
 
-            self.add_tab(initial)
+            self.add_tab(initial, start_in_hub=(initial == pathlib.Path.home()))
 
         def _get_folder_pixbuf(self, size: int) -> GdkPixbuf.Pixbuf:
             key = (self.folder_color, size)
@@ -1597,7 +1953,7 @@ def run_gui(start_dir: str | None = None) -> int:
             btn.connect("clicked", cb)
             return btn
 
-        def _make_colored_side_btn(self, label: str, kind: str, cb, drop_target: pathlib.Path | None = None) -> Gtk.Button:
+        def _make_colored_side_btn(self, label: str, kind: str, cb, drop_target: pathlib.Path | None = None, pinned: bool = False) -> Gtk.Button:
             btn = Gtk.Button()
             btn.get_style_context().add_class("w11-side-btn")
             row = Gtk.Box(spacing=9)
@@ -1607,6 +1963,10 @@ def run_gui(start_dir: str | None = None) -> int:
             lbl = Gtk.Label(label=label, xalign=0)
             lbl.set_ellipsize(3)
             row.pack_start(lbl, True, True, 0)
+            if pinned:
+                pin = Gtk.Image.new_from_icon_name("view-pin-symbolic", Gtk.IconSize.MENU)
+                pin.set_opacity(0.45)
+                row.pack_end(pin, False, False, 0)
             btn.add(row)
             btn.connect("clicked", cb)
 
@@ -1617,13 +1977,18 @@ def run_gui(start_dir: str | None = None) -> int:
 
         def _on_sidebar_drop(self, ctx, selection, dst_dir: pathlib.Path):
             uris = selection.get_uris()
-            sources = [pathlib.Path(urllib.parse.unquote(urllib.parse.urlparse(u).path)) for u in uris if u.startswith("file://")]
+            sources = [_location_from_input(u) for u in uris]
             if not sources:
                 return
+            if not isinstance(dst_dir, pathlib.Path) or any(not isinstance(p, pathlib.Path) for p in sources):
+                self._set_status("Transfer ke atau dari akun jaringan belum tersedia.")
+                return
             if dst_dir.resolve() == self._trash_files_dir:
-                for p in sources:
-                    trash_item(p)
+                _moved, failed = move_to_trash(sources)
                 self._active_tab().reload()
+                if failed:
+                    names = ", ".join(p.name for p in failed)
+                    self._set_status(f"Gagal memindahkan ke Sampah: {names}. File tidak dihapus permanen.")
                 return
             mode = "copy" if (ctx.get_selected_action() == Gdk.DragAction.COPY) else "cut"
             self._transfer_async(mode, sources, dst_dir)
@@ -1632,43 +1997,52 @@ def run_gui(start_dir: str | None = None) -> int:
             for ch in self._sidebar_box.get_children():
                 self._sidebar_box.remove(ch)
 
-            hdr1 = Gtk.Label(xalign=0)
-            hdr1.set_markup("<small><b>Akses Cepat</b></small>")
-            hdr1.set_margin_start(6)
-            self._sidebar_box.pack_start(hdr1, False, False, 4)
+            # Top Hub item: Home (Windows 11 Quick Access / Favorites / Recent dashboard)
+            self._sidebar_box.pack_start(
+                self._make_colored_side_btn("Home", "Home", lambda _w: self._active_tab().navigate_home_hub()),
+                False, False, 0,
+            )
+            home_dir = pathlib.Path.home()
+            self._sidebar_box.pack_start(
+                self._make_colored_side_btn(f"Folder ({home_dir.name})", "Documents", lambda _w: self._active_tab().navigate(home_dir), drop_target=home_dir),
+                False, False, 0,
+            )
+            self._sidebar_box.pack_start(Gtk.Separator(), False, False, 6)
 
             for label, kind, target in get_shortcuts():
+                if kind == "Home":
+                    continue
                 self._sidebar_box.pack_start(
-                    self._make_colored_side_btn(label, kind, lambda _w, t=target: self._active_tab().navigate(t), drop_target=target),
+                    self._make_colored_side_btn(label, kind, lambda _w, t=target: self._active_tab().navigate(t), drop_target=target, pinned=True),
                     False, False, 0,
                 )
 
-            trash_path = self._trash_files_dir
-            self._sidebar_box.pack_start(
-                self._make_colored_side_btn("Sampah (Trash)", "Trash", lambda _w: self._open_trash(trash_path), drop_target=trash_path),
-                False, False, 0,
-            )
-
             bms = load_bookmarks()
             if bms:
-                self._sidebar_box.pack_start(Gtk.Separator(), False, False, 6)
-                hdr_bm = Gtk.Label(xalign=0)
-                hdr_bm.set_markup("<small><b>Bookmark</b></small>")
-                hdr_bm.set_margin_start(6)
-                self._sidebar_box.pack_start(hdr_bm, False, False, 4)
                 for lbl, bpath in bms:
-                    btn = self._make_colored_side_btn(lbl, "Bookmark", lambda _w, p=bpath: self._active_tab().navigate(p), drop_target=bpath)
+                    btn = self._make_colored_side_btn(lbl, "Bookmark", lambda _w, p=bpath: self._active_tab().navigate(p), drop_target=bpath, pinned=True)
                     btn.connect("button-press-event", lambda _w, ev, p=bpath: self._on_bookmark_click(ev, p))
                     self._sidebar_box.pack_start(btn, False, False, 0)
 
             self._sidebar_box.pack_start(Gtk.Separator(), False, False, 6)
             hdr2 = Gtk.Label(xalign=0)
-            hdr2.set_markup("<small><b>PC Ini &amp; Drive</b></small>")
+            hdr2.set_markup("<small><b>▾  PC Ini &amp; Drive</b></small>")
             hdr2.set_margin_start(6)
             self._sidebar_box.pack_start(hdr2, False, False, 4)
+            self._sidebar_box.pack_start(
+                self._make_colored_side_btn(
+                    "Kelola akun cloud", "Bookmark", lambda _w: self._manage_online_accounts()
+                ),
+                False, False, 0,
+            )
 
             self._sidebar_box.pack_start(
                 self._make_colored_side_btn("Sistem (/)", "Drive", lambda _w: self._active_tab().navigate(pathlib.Path("/"))),
+                False, False, 0,
+            )
+            trash_path = self._trash_files_dir
+            self._sidebar_box.pack_start(
+                self._make_colored_side_btn("Sampah (Trash)", "Trash", lambda _w: self._open_trash(trash_path), drop_target=trash_path),
                 False, False, 0,
             )
 
@@ -1679,10 +2053,10 @@ def run_gui(start_dir: str | None = None) -> int:
                 row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
                 if mount:
                     root_f = mount.get_root()
-                    mpath = pathlib.Path(root_f.get_path()) if root_f and root_f.get_path() else None
-                    if mpath:
-                        seen_mounts.add(str(mpath))
-                        btn = self._make_colored_side_btn(name, "Drive", lambda _w, p=mpath: self._active_tab().navigate(p), drop_target=mpath)
+                    if root_f:
+                        location = _location_from_input(root_f)
+                        seen_mounts.add(_location_uri(location))
+                        btn = self._make_colored_side_btn(name, "Drive", lambda _w, p=location: self._active_tab().navigate(p), drop_target=location)
                         row.pack_start(btn, True, True, 0)
                         if mount.can_eject() or mount.can_unmount():
                             ej = self._icon_btn("media-eject-symbolic", f"Copot {name}", lambda _w, m=mount, n=name: self._unmount_drive(m, n))
@@ -1695,13 +2069,15 @@ def run_gui(start_dir: str | None = None) -> int:
 
             for mount in self._vol_monitor.get_mounts():
                 root_f = mount.get_root()
-                p = root_f.get_path() if root_f else None
-                if not p or p == "/" or p in seen_mounts:
+                if not root_f:
+                    continue
+                location = _location_from_input(root_f)
+                key = _location_uri(location)
+                if key == pathlib.Path("/").as_uri() or key in seen_mounts:
                     continue
                 name = mount.get_name()
                 row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
-                mp = pathlib.Path(p)
-                btn = self._make_colored_side_btn(name, "Drive", lambda _w, mpath=mp: self._active_tab().navigate(mpath), drop_target=mp)
+                btn = self._make_colored_side_btn(name, "Drive", lambda _w, loc=location: self._active_tab().navigate(loc), drop_target=location)
                 row.pack_start(btn, True, True, 0)
                 if mount.can_eject() or mount.can_unmount():
                     ej = self._icon_btn("media-eject-symbolic", f"Copot {name}", lambda _w, m=mount, n=name: self._unmount_drive(m, n))
@@ -1709,6 +2085,16 @@ def run_gui(start_dir: str | None = None) -> int:
                 self._sidebar_box.pack_start(row, False, False, 0)
 
             self._sidebar_box.show_all()
+
+        def _manage_online_accounts(self):
+            control_center = shutil.which("gnome-control-center")
+            if not control_center:
+                self._set_status("Pengelola akun GNOME tidak tersedia; akun cloud yang sudah terpasang akan muncul di sini.")
+                return
+            try:
+                subprocess.Popen([control_center, "online-accounts"])
+            except OSError as exc:
+                self._set_status(f"Gagal membuka pengelola akun online: {exc}")
 
         def _mount_volume(self, volume, name: str):
             self._set_status(f"Memasang drive {name}...")
@@ -1718,8 +2104,8 @@ def run_gui(start_dir: str | None = None) -> int:
                 try:
                     vol.mount_finish(res)
                     m = vol.get_mount()
-                    if m and m.get_root() and m.get_root().get_path():
-                        self._active_tab().navigate(pathlib.Path(m.get_root().get_path()))
+                    if m and m.get_root():
+                        self._active_tab().navigate(_location_from_input(m.get_root()))
                     self._populate_sidebar()
                     self._set_status(f"Drive {name} berhasil dipasang.")
                 except Exception as exc:
@@ -1738,7 +2124,11 @@ def run_gui(start_dir: str | None = None) -> int:
                     else:
                         m.unmount_with_operation_finish(res)
                     self._populate_sidebar()
-                    if not self._active_tab().current.exists():
+                    try:
+                        current_is_dir = _location_is_dir(self._active_tab().current)
+                    except GLib.Error:
+                        current_is_dir = False
+                    if not current_is_dir:
                         self._active_tab().navigate(pathlib.Path.home())
                     self._set_status(f"Drive {name} aman dicopot.")
                 except Exception as exc:
@@ -1764,6 +2154,8 @@ def run_gui(start_dir: str | None = None) -> int:
             if not sel:
                 self._set_status("Pilih file di Sampah untuk dipulihkan.")
                 return
+            if not self._require_local("Pemulihan dari Sampah", sel):
+                return
             restored = 0
             for p in sel:
                 try:
@@ -1775,6 +2167,8 @@ def run_gui(start_dir: str | None = None) -> int:
             self._set_status(f"{restored} item dipulihkan ke lokasi asal.")
 
         def _action_empty_trash(self):
+            if not self._require_local("Pengosongan Sampah"):
+                return
             dlg = Gtk.MessageDialog(
                 transient_for=self, flags=0, message_type=Gtk.MessageType.WARNING,
                 buttons=Gtk.ButtonsType.YES_NO, text="Kosongkan semua isi Sampah secara permanen?",
@@ -1834,6 +2228,8 @@ def run_gui(start_dir: str | None = None) -> int:
             dlg.destroy()
 
         def _open_properties_dialog(self, target: pathlib.Path):
+            if not self._require_local("Properti", [target]):
+                return
             dlg = Gtk.Dialog(title=f"Properti — {target.name}", transient_for=self, flags=0)
             dlg.add_buttons(Gtk.STOCK_CLOSE, Gtk.ResponseType.CLOSE, "Simpan Izin", Gtk.ResponseType.APPLY)
             dlg.set_default_size(430, 340)
@@ -1899,7 +2295,7 @@ def run_gui(start_dir: str | None = None) -> int:
             dlg.destroy()
 
         def _open_with_dialog(self, target: pathlib.Path):
-            gfile = Gio.File.new_for_path(str(target))
+            gfile = _as_gio_file(target)
             try:
                 info = gfile.query_info("standard::content-type", Gio.FileQueryInfoFlags.NONE, None)
                 ctype = info.get_content_type() or "application/octet-stream"
@@ -1907,7 +2303,7 @@ def run_gui(start_dir: str | None = None) -> int:
                 ctype = "application/octet-stream"
 
             apps = Gio.AppInfo.get_all_for_type(ctype)
-            dlg = Gtk.Dialog(title=f"Buka Dengan — {target.name}", transient_for=self, flags=0)
+            dlg = Gtk.Dialog(title=f"Buka Dengan — {_location_name(target)}", transient_for=self, flags=0)
             dlg.add_buttons(Gtk.STOCK_CANCEL, Gtk.ResponseType.CANCEL, "Jadikan Default", 2, "Buka", Gtk.ResponseType.OK)
             dlg.set_default_size(400, 340)
             area = dlg.get_content_area()
@@ -2072,10 +2468,13 @@ def run_gui(start_dir: str | None = None) -> int:
             return False
 
         def _action_add_bookmark(self, target: pathlib.Path | None = None):
-            folder = target if (target and target.is_dir()) else self._active_tab().current
+            target = target if target is not None else self._active_tab().current
+            if not self._require_local("Bookmark", [target]):
+                return
+            folder = target if target.is_dir() else self._active_tab().current
             if add_bookmark(folder):
                 self._populate_sidebar()
-                self._set_status(f"Ditambahkan ke Bookmark: {folder.name or '/'}")
+                self._set_status(f"Ditambahkan ke Bookmark: {_location_name(folder) or '/'}")
             else:
                 self._set_status(f"Sudah ada di Bookmark: {folder.name or '/'}")
 
@@ -2085,7 +2484,10 @@ def run_gui(start_dir: str | None = None) -> int:
                 self._set_status(f"Bookmark dihapus: {target.name or '/'}")
 
         def _action_open_as_root(self, target: pathlib.Path | None = None):
-            folder = target if (target and target.is_dir()) else self._active_tab().current
+            target = target if target is not None else self._active_tab().current
+            if not self._require_local("Buka sebagai Root", [target]):
+                return
+            folder = target if target.is_dir() else self._active_tab().current
             try:
                 subprocess.Popen(build_open_as_root_cmd(folder))
                 self._set_status(f"Membuka {folder} sebagai Root...")
@@ -2156,9 +2558,10 @@ def run_gui(start_dir: str | None = None) -> int:
             self.view_mode = mode
             self.icon_size = px
             for t in self.tabs:
-                t.stack.set_visible_child_name(mode)
-                t.reload()
-            if self._pane2 is not None:
+                if not t.is_home_hub:
+                    t.stack.set_visible_child_name(mode)
+                    t.reload()
+            if self._pane2 is not None and not self._pane2.is_home_hub:
                 self._pane2.stack.set_visible_child_name(mode)
                 self._pane2.reload()
             if save:
@@ -2173,30 +2576,53 @@ def run_gui(start_dir: str | None = None) -> int:
 
         def _reload_all_tabs(self):
             for t in self.tabs:
-                t.reload()
+                t._populate_home_hub() if t.is_home_hub else t.reload()
             if self._pane2 is not None:
-                self._pane2.reload()
+                self._pane2._populate_home_hub() if self._pane2.is_home_hub else self._pane2.reload()
 
-        def add_tab(self, target: pathlib.Path):
+        def _rebuild_top_tabbar(self):
+            for ch in self._tab_pills_box.get_children():
+                self._tab_pills_box.remove(ch)
+            cur_idx = self._notebook.get_current_page()
+            home_pb = svg_to_pixbuf(render_sidebar_icon_svg("Home", SIDEBAR_COLORS["Home"]), 16)
+            folder_pb = self._get_folder_pixbuf(16)
+            for i, tab in enumerate(self.tabs):
+                pill = Gtk.Box(spacing=6)
+                pill.get_style_context().add_class("w11-tab-pill-active" if i == cur_idx else "w11-tab-pill")
+                switch_btn = Gtk.Button()
+                switch_btn.set_relief(Gtk.ReliefStyle.NONE)
+                inner = Gtk.Box(spacing=6)
+                inner.pack_start(Gtk.Image.new_from_pixbuf(home_pb if tab.is_home_hub else folder_pb), False, False, 0)
+                lbl = Gtk.Label(label="Home" if tab.is_home_hub else (_location_name(tab.current) or "/"), xalign=0)
+                lbl.set_max_width_chars(22)
+                lbl.set_ellipsize(3)
+                inner.pack_start(lbl, False, False, 0)
+                switch_btn.add(inner)
+                switch_btn.connect("clicked", lambda _w, idx=i: self._notebook.set_current_page(idx))
+                pill.pack_start(switch_btn, False, False, 0)
+
+                close_btn = Gtk.Button.new_from_icon_name("window-close-symbolic", Gtk.IconSize.MENU)
+                close_btn.set_relief(Gtk.ReliefStyle.NONE)
+                close_btn.connect("clicked", lambda _w, t=tab: self.close_tab(t))
+                pill.pack_start(close_btn, False, False, 0)
+                self._tab_pills_box.pack_start(pill, False, False, 0)
+            self._tab_pills_box.show_all()
+
+        def add_tab(self, target: pathlib.Path, start_in_hub: bool = False):
             tab = ExplorerTab(self, target)
             self.tabs.append(tab)
 
-            header = Gtk.Box(spacing=6)
-            header.pack_start(Gtk.Image.new_from_pixbuf(self._get_folder_pixbuf(16)), False, False, 0)
-            header.pack_start(tab.tab_label, True, True, 0)
-            close_btn = Gtk.Button.new_from_icon_name("window-close-symbolic", Gtk.IconSize.MENU)
-            close_btn.set_relief(Gtk.ReliefStyle.NONE)
-            close_btn.connect("clicked", lambda _w, t=tab: self.close_tab(t))
-            header.pack_end(close_btn, False, False, 0)
-            header.show_all()
-
             tab.widget.show_all()
-            tab.stack.set_visible_child_name(self.view_mode)
-            idx = self._notebook.append_page(tab.widget, header)
+            idx = self._notebook.append_page(tab.widget, Gtk.Label(label=""))
             self._notebook.set_current_page(idx)
-            tab._start_monitor()
-            tab.reload()
-            self._sync_chrome_to_tab(tab)
+            if start_in_hub:
+                tab.navigate_home_hub(push_history=False)
+            else:
+                tab.stack.set_visible_child_name(self.view_mode)
+                tab._start_monitor()
+                tab.reload()
+                self._sync_chrome_to_tab(tab)
+            self._rebuild_top_tabbar()
 
         def close_tab(self, tab: ExplorerTab):
             if tab is self._pane2:
@@ -2210,6 +2636,7 @@ def run_gui(start_dir: str | None = None) -> int:
             idx = self.tabs.index(tab)
             self.tabs.pop(idx)
             self._notebook.remove_page(idx)
+            self._rebuild_top_tabbar()
 
         def _active_tab(self) -> ExplorerTab:
             if self._focused_pane == 2 and self._pane2 is not None:
@@ -2217,19 +2644,40 @@ def run_gui(start_dir: str | None = None) -> int:
             idx = self._notebook.get_current_page()
             return self.tabs[idx] if 0 <= idx < len(self.tabs) else self.tabs[0]
 
+        def _require_local(self, operation: str, locations=None) -> bool:
+            targets = locations if locations is not None else [self._active_tab().current]
+            if any(not isinstance(target, pathlib.Path) for target in targets):
+                self._set_status(f"{operation} untuk Akun Jaringan belum tersedia.")
+                return False
+            return True
+
+        def _open_location(self, target):
+            target = _location_from_input(target)
+            try:
+                if _location_is_dir(target):
+                    self._active_tab().navigate(target)
+                elif isinstance(target, pathlib.Path):
+                    subprocess.Popen(["xdg-open", str(target)])
+                else:
+                    Gio.AppInfo.launch_default_for_uri(target.get_uri(), None)
+            except (OSError, GLib.Error) as exc:
+                self._set_status(f"Gagal membuka {_location_name(target)}: {exc}")
+
         def _on_tab_switched(self, _nb, _page, page_num: int):
             self._focused_pane = 1
             self._update_pane_borders()
             if 0 <= page_num < len(self.tabs):
                 self._sync_chrome_to_tab(self.tabs[page_num])
+            self._rebuild_top_tabbar()
 
         def _sync_chrome_to_tab(self, tab: ExplorerTab):
             self._back_btn.set_sensitive(bool(tab.back_stack))
             self._fwd_btn.set_sensitive(bool(tab.forward_stack))
-            self._path_entry.set_text(str(tab.current))
+            self._path_entry.set_text("Home" if tab.is_home_hub else _location_display(tab.current))
+            self._search.set_placeholder_text("Cari di Home..." if tab.is_home_hub else f"Cari di {_location_name(tab.current) or 'folder ini'}...")
             self._search.set_text(tab.filter_text)
             self._rebuild_breadcrumbs(tab)
-            if tab.current.resolve() == self._trash_files_dir:
+            if not tab.is_home_hub and isinstance(tab.current, pathlib.Path) and tab.current.resolve() == self._trash_files_dir:
                 self._trash_bar.show()
             else:
                 self._trash_bar.hide()
@@ -2238,27 +2686,55 @@ def run_gui(start_dir: str | None = None) -> int:
         def _rebuild_breadcrumbs(self, tab: ExplorerTab):
             for ch in self._crumb_box.get_children():
                 self._crumb_box.remove(ch)
-            parts = list(tab.current.parts)
-            accum = pathlib.Path("/")
-            for i, part in enumerate(parts):
-                accum = pathlib.Path("/") if i == 0 else accum / part
-                lbl = "Sistem" if part == "/" else part
-                btn = Gtk.Button(label=lbl)
+            home_pb = svg_to_pixbuf(render_sidebar_icon_svg("Home", SIDEBAR_COLORS["Home"]), 15)
+            hbtn = Gtk.Button()
+            hbtn.set_relief(Gtk.ReliefStyle.NONE)
+            hbtn.set_image(Gtk.Image.new_from_pixbuf(home_pb))
+            hbtn.set_tooltip_text("Home (Beranda)")
+            hbtn.connect("clicked", lambda _w: tab.navigate_home_hub())
+            self._crumb_box.pack_start(hbtn, False, False, 0)
+            self._crumb_box.pack_start(Gtk.Label(label="›"), False, False, 0)
+
+            if tab.is_home_hub:
+                b = Gtk.Button(label="Home")
+                b.set_relief(Gtk.ReliefStyle.NONE)
+                self._crumb_box.pack_start(b, False, False, 0)
+                self._crumb_box.show_all()
+                return
+            if isinstance(tab.current, pathlib.Path):
+                parts = list(tab.current.parts)
+                accum = pathlib.Path("/")
+                locations = []
+                for i, part in enumerate(parts):
+                    accum = pathlib.Path("/") if i == 0 else accum / part
+                    locations.append(("Sistem" if part == "/" else part, accum))
+            else:
+                locations = []
+                current = tab.current
+                while True:
+                    locations.append((_location_name(current) or "Akun", current))
+                    parent = current.get_parent()
+                    if parent is None or parent.get_uri() == current.get_uri():
+                        break
+                    current = parent
+                locations.reverse()
+            for i, (label, location) in enumerate(locations):
+                btn = Gtk.Button(label=label)
                 btn.set_relief(Gtk.ReliefStyle.NONE)
-                btn.connect("clicked", lambda _w, p=accum: tab.navigate(p))
+                btn.connect("clicked", lambda _w, p=location: tab.navigate(p))
                 self._crumb_box.pack_start(btn, False, False, 0)
-                if i < len(parts) - 1:
+                if i < len(locations) - 1:
                     self._crumb_box.pack_start(Gtk.Label(label="›"), False, False, 0)
             self._crumb_box.show_all()
 
         def _focus_path_entry(self):
-            self._path_entry.set_text(str(self._active_tab().current))
+            self._path_entry.set_text(_location_display(self._active_tab().current))
             self._addr_stack.set_visible_child_name("entry")
             self._path_entry.grab_focus()
             self._path_entry.select_region(0, -1)
 
         def _on_path_entered(self, entry):
-            target = pathlib.Path(entry.get_text().strip()).expanduser()
+            target = _location_from_input(entry.get_text().strip())
             self._addr_stack.set_visible_child_name("crumbs")
             self._active_tab().navigate(target)
 
@@ -2270,9 +2746,11 @@ def run_gui(start_dir: str | None = None) -> int:
                 GLib.source_remove(self._search_debounce_id)
                 self._search_debounce_id = 0
 
-            if self._search_rec_btn.get_active() and query:
+            if self._search_rec_btn.get_active() and query and isinstance(tab.current, pathlib.Path):
                 self._search_debounce_id = GLib.timeout_add(260, self._run_debounced_search, tab, query)
             else:
+                if self._search_rec_btn.get_active() and query and not isinstance(tab.current, pathlib.Path):
+                    self._set_status("Pencarian akun jaringan dibatasi ke folder yang sedang dibuka.")
                 if tab.in_recursive_search:
                     tab.reload()
                 tab.filter_model.refilter()
@@ -2313,31 +2791,53 @@ def run_gui(start_dir: str | None = None) -> int:
             total = len(tab.store)
             sel = tab.selected_paths()
             if not sel:
-                self._set_status(f"{total} item  •  {tab.current}")
+                self._set_status(f"{total} item  •  {_location_display(tab.current)}")
                 self._update_details_pane(tab.current, is_folder_summary=True, count=total)
             else:
-                sel_bytes = sum(p.stat().st_size for p in sel if p.is_file())
+                sel_bytes = 0
+                for location in sel:
+                    try:
+                        if isinstance(location, pathlib.Path):
+                            if location.is_file():
+                                sel_bytes += location.stat().st_size
+                        else:
+                            info = location.query_info("standard::type,standard::size", Gio.FileQueryInfoFlags.NONE, None)
+                            if info.get_file_type() != Gio.FileType.DIRECTORY:
+                                sel_bytes += info.get_size()
+                    except (OSError, GLib.Error):
+                        continue
                 extra = f" ({format_size(sel_bytes)})" if sel_bytes else ""
                 self._set_status(f"{total} item  |  {len(sel)} dipilih{extra}")
                 self._update_details_pane(sel[0], is_folder_summary=False, count=len(sel))
 
-        def _update_details_pane(self, target: pathlib.Path, is_folder_summary: bool, count: int):
-            if not self.show_details_pane or not target.exists():
+        def _update_details_pane(self, target, is_folder_summary: bool, count: int):
+            target = _location_from_input(target)
+            if not self.show_details_pane:
                 return
-            is_dir = target.is_dir()
-            icon, ftype = guess_icon_and_type(target, is_dir)
-            ext = target.suffix.lower()
+            local = isinstance(target, pathlib.Path)
+            try:
+                is_dir = target.is_dir() if local else _location_is_dir(target)
+                info = None if local else target.query_info(
+                    "standard::size,time::modified", Gio.FileQueryInfoFlags.NONE, None
+                )
+                if local and not target.exists():
+                    return
+            except (OSError, GLib.Error):
+                return
+            name = _location_name(target)
+            icon, ftype = guess_icon_and_type(pathlib.Path(name), is_dir)
+            ext = pathlib.Path(name).suffix.lower()
             self._doc_preview_scroll.hide()
 
             if is_dir:
                 self._det_image.set_from_pixbuf(self._get_folder_pixbuf(72))
-            elif self.show_thumbnails and ext in IMAGE_EXTS:
+            elif local and self.show_thumbnails and ext in IMAGE_EXTS:
                 try:
                     pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(str(target), 190, 155, True)
                     self._det_image.set_from_pixbuf(pb)
                 except Exception:
                     self._det_image.set_from_icon_name(icon, Gtk.IconSize.DIALOG)
-            elif self.show_thumbnails and (ext in VIDEO_EXTS or ext == ".pdf" or ext == ".mp3"):
+            elif local and self.show_thumbnails and (ext in VIDEO_EXTS or ext == ".pdf" or ext == ".mp3"):
                 self._det_image.set_from_icon_name(icon, Gtk.IconSize.DIALOG)
 
                 def load_det_thumb(p=target):
@@ -2349,27 +2849,31 @@ def run_gui(start_dir: str | None = None) -> int:
             else:
                 self._det_image.set_from_icon_name(icon, Gtk.IconSize.DIALOG)
 
-            if not is_dir and count == 1 and (ext in DOC_TEXT_EXTS or ext == ".docx"):
+            if local and not is_dir and count == 1 and (ext in DOC_TEXT_EXTS or ext == ".docx"):
                 preview = read_document_preview(target, max_chars=1200)
                 if preview:
                     self._doc_preview_buf.set_text(preview)
                     self._doc_preview_scroll.show_all()
 
-            self._det_title.set_markup(f"<b>{GLib.markup_escape_text(target.name or '/')}</b>")
+            self._det_title.set_markup(f"<b>{GLib.markup_escape_text(name or '/')}</b>")
             if is_folder_summary:
-                self._det_meta.set_text(f"Folder aktif\nItem: {count}\nLokasi:\n{target}")
+                self._det_meta.set_text(f"Folder aktif\nItem: {count}\nLokasi:\n{_location_display(target)}")
             elif count > 1:
-                self._det_meta.set_text(f"{count} item dipilih\nLokasi:\n{target.parent}")
+                self._det_meta.set_text(f"{count} item dipilih\nLokasi:\n{_location_display(_location_parent(target))}")
             else:
                 try:
-                    st = target.stat()
-                    mtime = datetime.datetime.fromtimestamp(st.st_mtime).strftime("%d/%m/%Y %H:%M")
-                    perms = stat.filemode(st.st_mode)
-                    sz = "Folder" if is_dir else format_size(st.st_size)
-                except OSError:
-                    mtime, perms, sz = "-", "-", "-"
+                    if local:
+                        st = target.stat()
+                        mtime_ts, permissions, size_bytes = st.st_mtime, stat.filemode(st.st_mode), st.st_size
+                    else:
+                        mtime_ts = info.get_attribute_uint64("time::modified")
+                        permissions, size_bytes = "-", info.get_size()
+                    mtime = datetime.datetime.fromtimestamp(mtime_ts).strftime("%d/%m/%Y %H:%M") if mtime_ts else "-"
+                    sz = "Folder" if is_dir else format_size(size_bytes)
+                except (OSError, GLib.Error):
+                    mtime, permissions, sz = "-", "-", "-"
                 self._det_meta.set_text(
-                    f"Tipe: {ftype}\nUkuran: {sz}\nDiubah: {mtime}\nIzin: {perms}\nLokasi:\n{target.parent}"
+                    f"Tipe: {ftype}\nUkuran: {sz}\nDiubah: {mtime}\nIzin: {permissions}\nLokasi:\n{_location_display(_location_parent(target))}"
                 )
 
         def _set_det_thumb_img(self, thumb_path: str):
@@ -2400,27 +2904,35 @@ def run_gui(start_dir: str | None = None) -> int:
         def _record_created(self, label: str, paths: list[pathlib.Path]):
             """Undo of a creation sends the new items to Trash."""
             def undo():
-                for p in paths:
-                    if p.exists() or p.is_symlink():
-                        if not trash_item(p):
-                            shutil.rmtree(p) if p.is_dir() and not p.is_symlink() else p.unlink(missing_ok=True)
+                existing = [p for p in paths if p.exists() or p.is_symlink()]
+                _moved, failed = move_to_trash(existing)
+                if failed:
+                    names = ", ".join(p.name for p in failed)
+                    self._reload_all_tabs()
+                    raise OSError(f"Gagal memindahkan ke Sampah: {names}. File tidak dihapus permanen.")
                 self._reload_all_tabs()
 
             self._undo.push(label, undo)
 
         def _action_new_folder(self):
+            if not self._require_local("Membuat folder"):
+                return
             name = self._prompt_text("Folder Baru", "Nama folder:", "Folder Baru")
             if name:
                 self._record_created(f"Folder Baru '{name}'", [create_folder(self._active_tab().current, name)])
                 self._active_tab().reload()
 
         def _action_new_file(self):
+            if not self._require_local("Membuat file"):
+                return
             name = self._prompt_text("Dokumen Teks Baru", "Nama file:", "Dokumen Baru.txt")
             if name:
                 self._record_created(f"Dokumen Baru '{name}'", [create_text_file(self._active_tab().current, name)])
                 self._active_tab().reload()
 
         def _action_from_template(self, template: pathlib.Path):
+            if not self._require_local("Membuat file dari templat"):
+                return
             try:
                 self._record_created(f"Dari Templat '{template.name}'", [create_from_template(template, self._active_tab().current)])
                 self._active_tab().reload()
@@ -2428,8 +2940,11 @@ def run_gui(start_dir: str | None = None) -> int:
                 self._set_status(f"Gagal membuat dari templat: {exc}")
 
         def _action_duplicate(self):
+            sel = self._active_tab().selected_paths()
+            if not self._require_local("Menggandakan file", sel):
+                return
             made = []
-            for p in self._active_tab().selected_paths():
+            for p in sel:
                 try:
                     made.append(duplicate_item(p))
                 except OSError as exc:
@@ -2439,8 +2954,11 @@ def run_gui(start_dir: str | None = None) -> int:
                 self._active_tab().reload()
 
         def _action_symlink(self):
+            sel = self._active_tab().selected_paths()
+            if not self._require_local("Membuat tautan", sel):
+                return
             made = []
-            for p in self._active_tab().selected_paths():
+            for p in sel:
                 try:
                     made.append(make_symlink(p, self._active_tab().current))
                 except OSError as exc:
@@ -2451,11 +2969,13 @@ def run_gui(start_dir: str | None = None) -> int:
 
         def _action_copy_path(self):
             sel = self._active_tab().selected_paths() or [self._active_tab().current]
-            Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text("\n".join(str(p) for p in sel), -1)
+            Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text("\n".join(_location_display(p) for p in sel), -1)
             self._set_status(f"Lokasi {len(sel)} item disalin ke clipboard (sebagai teks).")
 
         def _action_set_wallpaper(self):
             sel = self._active_tab().selected_paths()
+            if not self._require_local("Mengatur wallpaper", sel):
+                return
             if len(sel) == 1 and sel[0].suffix.lower() in IMAGE_EXTS:
                 src = Gio.SettingsSchemaSource.get_default().lookup("org.cinnamon.desktop.background", True)
                 if src:
@@ -2463,14 +2983,21 @@ def run_gui(start_dir: str | None = None) -> int:
                     self._set_status(f"Latar desktop: {sel[0].name}")
 
         def _action_open_in_tab(self, target: pathlib.Path):
-            if target.is_dir():
-                self.add_tab(target)
+            try:
+                if _location_is_dir(target):
+                    self.add_tab(target)
+            except GLib.Error as exc:
+                self._set_status(f"Gagal membuka tab: {exc.message}")
 
         def _action_new_window(self, target: pathlib.Path | None = None):
-            folder = target if (target and target.is_dir()) else self._active_tab().current
+            target = target if target is not None else self._active_tab().current
+            try:
+                folder = target if _location_is_dir(target) else self._active_tab().current
+            except GLib.Error:
+                folder = self._active_tab().current
             exe = pathlib.Path.home() / ".local/bin/flowmint-files"
             cmd = [str(exe)] if exe.is_file() else [sys.executable, str(pathlib.Path(__file__).resolve())]
-            subprocess.Popen([*cmd, str(folder)])
+            subprocess.Popen([*cmd, _location_display(folder)])
 
         # ----- selection helpers -----
         def _tab_view_select(self, indexes: list[int]):
@@ -2506,6 +3033,8 @@ def run_gui(start_dir: str | None = None) -> int:
         # ----- batch rename -----
         def _action_batch_rename(self):
             sel = self._active_tab().selected_paths()
+            if not self._require_local("Ubah nama massal", sel):
+                return
             if len(sel) < 2:
                 self._set_status("Pilih minimal 2 item untuk Ubah Nama Massal.")
                 return
@@ -2623,18 +3152,16 @@ def run_gui(start_dir: str | None = None) -> int:
                     if exc.code != Gio.IOErrorEnum.ALREADY_MOUNTED:
                         self._set_status(f"Gagal terhubung: {exc.message}")
                         return
-                path = f.get_path()
-                if path:
-                    self._active_tab().navigate(pathlib.Path(path))
-                    self._populate_sidebar()
-                else:
-                    self._set_status("Terhubung, tetapi lokasi tidak dapat dibuka sebagai folder lokal.")
+                self._active_tab().navigate(f)
+                self._populate_sidebar()
 
             gfile.mount_enclosing_volume(Gio.MountMountFlags.NONE, Gtk.MountOperation(parent=self), None, on_done)
 
         def _action_clipboard(self, mode: str):
             sel = self._active_tab().selected_paths()
             if not sel:
+                return
+            if not self._require_local("Clipboard file", [*sel, self._active_tab().current]):
                 return
             self.clipboard_mode = mode
             self.clipboard_paths = sel
@@ -2653,6 +3180,8 @@ def run_gui(start_dir: str | None = None) -> int:
             self._set_status(f"{len(sel)} item {verb} (lintas jendela). Tekan Ctrl+V untuk menempel.")
 
         def _action_paste(self):
+            if not self._require_local("Menempel file"):
+                return
             cb = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
             mode = self.clipboard_mode or "copy"
             sources = list(self.clipboard_paths)
@@ -2678,6 +3207,8 @@ def run_gui(start_dir: str | None = None) -> int:
 
             if not sources:
                 return
+            if not self._require_local("Menempel file", sources):
+                return
             self._transfer_async(mode, sources, self._active_tab().current)
             if mode == "cut":
                 self.clipboard_paths = []
@@ -2685,6 +3216,8 @@ def run_gui(start_dir: str | None = None) -> int:
 
         def _action_rename(self):
             sel = self._active_tab().selected_paths()
+            if not self._require_local("Mengubah nama", sel):
+                return
             if len(sel) != 1:
                 return
             src = sel[0]
@@ -2708,6 +3241,8 @@ def run_gui(start_dir: str | None = None) -> int:
             sel = self._active_tab().selected_paths()
             if not sel:
                 return
+            if not self._require_local("Menghapus file", [*sel, self._active_tab().current]):
+                return
             if permanent or self.confirm_trash:
                 msg = f"Hapus permanen {len(sel)} item?" if permanent else f"Pindahkan {len(sel)} item ke Sampah?"
                 dlg = Gtk.MessageDialog(
@@ -2719,16 +3254,16 @@ def run_gui(start_dir: str | None = None) -> int:
                 if resp != Gtk.ResponseType.YES:
                     return
             trashed: list[tuple[pathlib.Path, pathlib.Path]] = []
-            for p in sel:
-                if permanent:
+            failed: list[pathlib.Path] = []
+            if permanent:
+                for p in sel:
                     shutil.rmtree(p) if p.is_dir() and not p.is_symlink() else p.unlink(missing_ok=True)
-                else:
-                    if trash_item(p):
-                        entry = find_trash_entry(p)
-                        if entry:
-                            trashed.append((p, entry))
-                    else:
-                        shutil.rmtree(p) if p.is_dir() and not p.is_symlink() else p.unlink(missing_ok=True)
+            else:
+                moved, failed = move_to_trash(sel)
+                for p in moved:
+                    entry = find_trash_entry(p)
+                    if entry:
+                        trashed.append((p, entry))
             if trashed:
                 def undo(items=trashed):
                     for _orig, entry in items:
@@ -2737,14 +3272,21 @@ def run_gui(start_dir: str | None = None) -> int:
 
                 def redo(items=trashed):
                     for orig, _entry in items:
-                        trash_item(orig)
+                        if (orig.exists() or orig.is_symlink()) and not trash_item(orig):
+                            self._reload_all_tabs()
+                            raise OSError(f"Gagal memindahkan {orig.name} ke Sampah.")
 
                 self._undo.push(f"Pindah {len(trashed)} item ke Sampah", undo, redo)
             self._active_tab().reload()
+            if failed:
+                names = ", ".join(p.name for p in failed)
+                self._set_status(f"Gagal memindahkan ke Sampah: {names}. File tidak dihapus permanen.")
 
         def _action_compress(self):
             sel = self._active_tab().selected_paths()
             if not sel:
+                return
+            if not self._require_local("Mengompres file", [*sel, self._active_tab().current]):
                 return
             default_name = f"{sel[0].stem}.zip" if len(sel) == 1 else "arsip.zip"
             name = self._prompt_text("Kompres", "Nama arsip (.zip, .tar.gz, .tar.xz, .tar.bz2, .tar):", default_name)
@@ -2758,6 +3300,8 @@ def run_gui(start_dir: str | None = None) -> int:
 
         def _action_extract(self, choose_dest: bool = False):
             sel = self._active_tab().selected_paths()
+            if not self._require_local("Mengekstrak arsip", [*sel, self._active_tab().current]):
+                return
             if len(sel) != 1:
                 return
             dest = self._active_tab().current
@@ -2780,62 +3324,121 @@ def run_gui(start_dir: str | None = None) -> int:
         def _popup_context_menu(self, event):
             tab = self._active_tab()
             sel = tab.selected_paths()
-            in_trash = tab.current.resolve() == self._trash_files_dir
-            menu = Gtk.Menu()
-            folder_target = sel[0] if (len(sel) == 1 and sel[0].is_dir()) else tab.current
-            entries = [
-                ("Buka", lambda _w: [subprocess.Popen(["xdg-open", str(p)]) for p in sel], bool(sel)),
-                ("Buka Dengan...", lambda _w: self._open_with_dialog(sel[0]), len(sel) == 1 and not sel[0].is_dir()),
-                ("Buka di Tab Baru", lambda _w: self._action_open_in_tab(sel[0]), len(sel) == 1 and sel[0].is_dir()),
-                ("Buka di Jendela Baru", lambda _w: self._action_new_window(folder_target), True),
-                ("Buka di Terminal", lambda _w: subprocess.Popen(["x-terminal-emulator"], cwd=str(folder_target)), True),
-                ("Buka sebagai Root...", lambda _w: self._action_open_as_root(folder_target), not self._is_root),
-                ("Tambah ke Bookmark (Ctrl+D)", lambda _w: self._action_add_bookmark(folder_target), not in_trash),
-                ("-", None, True),
-            ]
-            if not sel:
-                entries.extend([
-                    ("Folder Baru (Ctrl+Shift+N)", lambda _w: self._action_new_folder(), not in_trash),
-                    ("Pilih Semua (Ctrl+A)", lambda _w: self._action_select_all(), True),
-                    ("-", None, True),
-                ])
+            is_local = isinstance(tab.current, pathlib.Path) and all(isinstance(p, pathlib.Path) for p in sel)
+            in_trash = is_local and tab.current.resolve() == self._trash_files_dir
+            folder_target = sel[0] if (len(sel) == 1 and is_local and sel[0].is_dir()) else tab.current
+
+            anchor = tab.icon_view if self.view_mode == "grid" else tab.tree
+            pop = Gtk.Popover.new(anchor)
+            pop.set_position(Gtk.PositionType.BOTTOM)
+            rect = Gdk.Rectangle()
+            rect.x = max(1, int(getattr(event, "x", 20)))
+            rect.y = max(1, int(getattr(event, "y", 20)))
+            rect.width = 1
+            rect.height = 1
+            pop.set_pointing_to(rect)
+
+            vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            vbox.get_style_context().add_class("w11-ctx-box")
+            vbox.set_size_request(255, -1)
+
+            def run_and_close(cb):
+                pop.popdown()
+                cb()
+
+            # 1. Windows 11 Top Quick Action Icon Strip (Cut, Copy, Paste, Rename, Copy Path, Trash)
+            strip = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+            strip.get_style_context().add_class("w11-ctx-strip")
+            for ic_name, tip, enabled, cb in [
+                ("edit-cut-symbolic", "Potong (Ctrl+X)", bool(sel) and is_local, lambda: self._action_clipboard("cut")),
+                ("edit-copy-symbolic", "Salin (Ctrl+C)", bool(sel) and is_local, lambda: self._action_clipboard("copy")),
+                ("edit-paste-symbolic", "Tempel (Ctrl+V)", is_local, lambda: self._action_paste()),
+                ("document-edit-symbolic", "Ubah Nama (F2)", len(sel) == 1 and is_local, lambda: self._action_rename()),
+                ("insert-link-symbolic", "Salin sebagai path", True, lambda: self._action_copy_path()),
+                ("user-trash-symbolic", "Pindah ke Sampah (Del)", bool(sel) and is_local and not in_trash, lambda: self._action_delete(False)),
+            ]:
+                ib = Gtk.Button.new_from_icon_name(ic_name, Gtk.IconSize.MENU)
+                ib.set_relief(Gtk.ReliefStyle.NONE)
+                ib.set_tooltip_text(tip)
+                ib.set_sensitive(enabled)
+                ib.connect("clicked", lambda _w, fn=cb: run_and_close(fn))
+                strip.pack_start(ib, True, True, 0)
+            vbox.pack_start(strip, False, False, 0)
+            vbox.pack_start(Gtk.Separator(), False, False, 2)
+
+            def add_ctx_row(container: Gtk.Box, icon_name: str, label: str, shortcut: str, enabled: bool, cb):
+                if not enabled:
+                    return
+                btn = Gtk.Button()
+                btn.set_relief(Gtk.ReliefStyle.NONE)
+                btn.get_style_context().add_class("w11-ctx-item")
+                row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+                ic = Gtk.Image.new_from_icon_name(icon_name, Gtk.IconSize.MENU)
+                row.pack_start(ic, False, False, 0)
+                lbl = Gtk.Label(label=label, xalign=0)
+                row.pack_start(lbl, True, True, 0)
+                if shortcut:
+                    sc = Gtk.Label(label=shortcut, xalign=1)
+                    sc.get_style_context().add_class("w11-ctx-shortcut")
+                    row.pack_end(sc, False, False, 0)
+                btn.add(row)
+                btn.connect("clicked", lambda _w, fn=cb: run_and_close(fn))
+                container.pack_start(btn, False, False, 0)
+
+            # 2. Primary Windows 11 Menu Items
+            add_ctx_row(vbox, "document-open-symbolic", "Buka", "Enter", bool(sel), lambda: [self._open_location(p) for p in sel])
+            add_ctx_row(vbox, "applications-other-symbolic", "Buka dengan…", "›", len(sel) == 1 and (not is_local or not sel[0].is_dir()), lambda: self._open_with_dialog(sel[0]))
+            add_ctx_row(vbox, "tab-new-symbolic", "Buka di Tab Baru", "", len(sel) == 1 and is_local and sel[0].is_dir(), lambda: self._action_open_in_tab(sel[0]))
+            add_ctx_row(vbox, "utilities-terminal-symbolic", "Buka di Terminal", "", is_local, lambda: subprocess.Popen(["x-terminal-emulator"], cwd=str(folder_target)))
+            add_ctx_row(vbox, "starred-symbolic", "Tambah ke Favorit", "Ctrl+D", is_local and not in_trash, lambda: self._action_add_bookmark(folder_target))
+            add_ctx_row(vbox, "insert-link-symbolic", "Salin sebagai path", "", True, lambda: self._action_copy_path())
+            add_ctx_row(vbox, "document-properties-symbolic", "Properti", "Alt+Enter", is_local, lambda: self._open_properties_dialog(sel[0] if sel else tab.current))
+
             if in_trash:
-                entries.extend([
-                    ("Pulihkan ke Lokasi Asal", lambda _w: self._action_restore_trash(), bool(sel)),
-                    ("Kosongkan Sampah", lambda _w: self._action_empty_trash(), True),
-                    ("-", None, True),
-                ])
-            entries.extend([
-                ("Potong (Ctrl+X)", lambda _w: self._action_clipboard("cut"), bool(sel)),
-                ("Salin (Ctrl+C)", lambda _w: self._action_clipboard("copy"), bool(sel)),
-                ("Tempel (Ctrl+V)", lambda _w: self._action_paste(), True),
-                ("Salin Lokasi", lambda _w: self._action_copy_path(), True),
-                ("Gandakan", lambda _w: self._action_duplicate(), bool(sel) and not in_trash),
-                ("Buat Tautan (Symlink)", lambda _w: self._action_symlink(), bool(sel) and not in_trash),
-                ("Ubah Nama (F2)", lambda _w: self._action_rename(), len(sel) == 1),
-                ("Ubah Nama Massal… (Ctrl+F2)", lambda _w: self._action_batch_rename(), len(sel) > 1),
-                ("Jadikan Latar Desktop", lambda _w: self._action_set_wallpaper(), len(sel) == 1 and sel[0].suffix.lower() in IMAGE_EXTS),
-                ("-", None, True),
-                ("Kompres…", lambda _w: self._action_compress(), bool(sel)),
-                ("Ekstrak di Sini", lambda _w: self._action_extract(), len(sel) == 1 and sel[0].suffix.lower() in ARCHIVE_EXTS),
-                ("Ekstrak ke…", lambda _w: self._action_extract(True), len(sel) == 1 and sel[0].suffix.lower() in ARCHIVE_EXTS),
-                ("-", None, True),
-                ("Pindah ke Sampah (Del)", lambda _w: self._action_delete(False), bool(sel) and not in_trash),
-                ("Hapus Permanen (Shift+Del)", lambda _w: self._action_delete(True), bool(sel)),
-                ("-", None, True),
-                ("Properti (Alt+Enter)", lambda _w: self._open_properties_dialog(sel[0] if sel else tab.current), True),
-            ])
-            for label, cb, enabled in entries:
-                if label == "-":
-                    menu.append(Gtk.SeparatorMenuItem())
-                else:
-                    mi = Gtk.MenuItem(label=label)
-                    mi.set_sensitive(enabled)
-                    if cb:
-                        mi.connect("activate", cb)
-                    menu.append(mi)
-            menu.show_all()
-            menu.popup_at_pointer(event)
+                vbox.pack_start(Gtk.Separator(), False, False, 2)
+                add_ctx_row(vbox, "edit-undo-symbolic", "Pulihkan ke Lokasi Asal", "", bool(sel), lambda: self._action_restore_trash())
+                add_ctx_row(vbox, "user-trash-symbolic", "Kosongkan Sampah", "", True, lambda: self._action_empty_trash())
+
+            if is_local and sel:
+                vbox.pack_start(Gtk.Separator(), False, False, 2)
+                add_ctx_row(vbox, "package-x-generic-symbolic", "Kompres…", "", True, lambda: self._action_compress())
+                add_ctx_row(vbox, "package-x-generic-symbolic", "Ekstrak di Sini", "", len(sel) == 1 and sel[0].suffix.lower() in ARCHIVE_EXTS, lambda: self._action_extract(False))
+                add_ctx_row(vbox, "folder-open-symbolic", "Ekstrak ke…", "›", len(sel) == 1 and sel[0].suffix.lower() in ARCHIVE_EXTS, lambda: self._action_extract(True))
+                add_ctx_row(vbox, "preferences-desktop-wallpaper-symbolic", "Jadikan Latar Desktop", "", len(sel) == 1 and sel[0].suffix.lower() in IMAGE_EXTS, lambda: self._action_set_wallpaper())
+
+            # 3. Expandable "Tampilkan opsi lainnya (Shift+F10)" section
+            vbox.pack_start(Gtk.Separator(), False, False, 2)
+            rev = Gtk.Revealer()
+            rev.set_transition_type(Gtk.RevealerTransitionType.SLIDE_DOWN)
+            more_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            add_ctx_row(more_box, "folder-new-symbolic", "Folder Baru", "Ctrl+Shift+N", is_local and not in_trash, lambda: self._action_new_folder())
+            add_ctx_row(more_box, "document-new-symbolic", "Dokumen Teks Baru", "", is_local and not in_trash, lambda: self._action_new_file())
+            add_ctx_row(more_box, "edit-copy-symbolic", "Gandakan", "", bool(sel) and is_local and not in_trash, lambda: self._action_duplicate())
+            add_ctx_row(more_box, "emblem-symbolic-link", "Buat Tautan (Symlink)", "", bool(sel) and is_local and not in_trash, lambda: self._action_symlink())
+            add_ctx_row(more_box, "document-edit-symbolic", "Ubah Nama Massal…", "Ctrl+F2", len(sel) > 1 and is_local, lambda: self._action_batch_rename())
+            add_ctx_row(more_box, "edit-select-all-symbolic", "Pilih Semua", "Ctrl+A", True, lambda: self._action_select_all())
+            add_ctx_row(more_box, "window-new-symbolic", "Buka di Jendela Baru", "Ctrl+N", True, lambda: self._action_new_window(folder_target))
+            add_ctx_row(more_box, "dialog-password-symbolic", "Buka sebagai Root…", "", is_local and not self._is_root, lambda: self._action_open_as_root(folder_target))
+            add_ctx_row(more_box, "edit-delete-symbolic", "Hapus Permanen", "Shift+Del", bool(sel) and is_local, lambda: self._action_delete(True))
+            rev.add(more_box)
+
+            more_toggle = Gtk.Button()
+            more_toggle.set_relief(Gtk.ReliefStyle.NONE)
+            more_toggle.get_style_context().add_class("w11-ctx-item")
+            mrow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            mrow.pack_start(Gtk.Image.new_from_icon_name("view-more-symbolic", Gtk.IconSize.MENU), False, False, 0)
+            mrow.pack_start(Gtk.Label(label="Tampilkan opsi lainnya", xalign=0), True, True, 0)
+            msc = Gtk.Label(label="Shift+F10", xalign=1)
+            msc.get_style_context().add_class("w11-ctx-shortcut")
+            mrow.pack_end(msc, False, False, 0)
+            more_toggle.add(mrow)
+            more_toggle.connect("clicked", lambda _w: rev.set_reveal_child(not rev.get_reveal_child()))
+            vbox.pack_start(more_toggle, False, False, 0)
+            vbox.pack_start(rev, False, False, 0)
+
+            pop.add(vbox)
+            vbox.show_all()
+            pop.popup()
 
         def _on_key_press(self, _win, event):
             ctrl = bool(event.state & Gdk.ModifierType.CONTROL_MASK)
@@ -2912,7 +3515,7 @@ def run_gui(start_dir: str | None = None) -> int:
                 self._action_batch_rename(); return True
             if kv == Gdk.KEY_BackSpace or (alt and kv == Gdk.KEY_Up):
                 tab = self._active_tab()
-                tab.navigate(tab.current.parent); return True
+                tab.navigate(_location_parent(tab.current)); return True
             if alt and kv == Gdk.KEY_Home:
                 self._active_tab().navigate(pathlib.Path.home()); return True
             if kv == Gdk.KEY_F2:
@@ -2929,7 +3532,7 @@ def run_gui(start_dir: str | None = None) -> int:
                 self._active_tab().go_forward(); return True
             return False
 
-    initial = pathlib.Path(start_dir).expanduser() if start_dir else pathlib.Path.home()
+    initial = _location_from_input(start_dir) if start_dir else pathlib.Path.home()
     win = Win11Explorer(initial)
     win.connect("destroy", Gtk.main_quit)
     win.show_all()

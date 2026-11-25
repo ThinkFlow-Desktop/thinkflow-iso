@@ -7,6 +7,7 @@ import pathlib
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -94,6 +95,11 @@ class TestPhase3(unittest.TestCase):
 
     def test_files_backend(self):
         fm = load_module("flowmint_files", REPO_ROOT / "apps/files/flowmint_files.py")
+        import gi
+
+        gi.require_version("Gio", "2.0")
+        from gi.repository import Gio
+
         shortcuts = [name for name, _, _ in fm.get_shortcuts()]
         for required in ("Home", "Documents", "Downloads", "Pictures"):
             self.assertIn(required, shortcuts)
@@ -109,6 +115,11 @@ class TestPhase3(unittest.TestCase):
 
             all_items = fm.list_directory(root, show_hidden=True)
             self.assertEqual(len(all_items), 3)
+
+            gio_items = fm.list_directory(Gio.File.new_for_path(str(root)), show_hidden=False)
+            self.assertEqual([x["name"] for x in gio_items], ["dir_a", "file_b.txt"])
+            remote = fm._location_from_input("smb://example.invalid/share")
+            self.assertEqual(remote.get_uri().rstrip("/"), "smb://example.invalid/share")
 
             # Full Windows 11 Explorer file operations
             sub = fm.create_folder(root, "Sub")
@@ -166,6 +177,14 @@ class TestPhase3(unittest.TestCase):
             restored = fm.restore_from_trash(tr_file, trash_root=fake_trash)
             self.assertTrue(restored.is_file())
             self.assertEqual(restored.read_text(encoding="utf-8"), "recover me")
+
+            protected = root / "keep.txt"
+            protected.write_text("keep me", encoding="utf-8")
+            with mock.patch.object(fm, "trash_item", return_value=False):
+                moved, failed = fm.move_to_trash([protected])
+            self.assertEqual(moved, [])
+            self.assertEqual(failed, [protected])
+            self.assertEqual(protected.read_text(encoding="utf-8"), "keep me")
 
             # Bookmarks, Open as Root command, and Recursive Search
             bm_file = root / "bookmarks"
@@ -245,6 +264,27 @@ class TestPhase3(unittest.TestCase):
             self.assertEqual(st.undo(), "a")
             self.assertEqual(st.redo(), "a")
             self.assertEqual(log, ["undo-b", "undo-a", "redo-a"])
+
+            retry = fm.UndoStack()
+            fail = {"undo": True, "redo": True}
+
+            def flaky_undo():
+                if fail["undo"]:
+                    raise OSError("trash failed")
+
+            def flaky_redo():
+                if fail["redo"]:
+                    raise OSError("trash failed")
+
+            retry.push("retry", flaky_undo, flaky_redo)
+            with self.assertRaises(OSError):
+                retry.undo()
+            fail["undo"] = False
+            self.assertEqual(retry.undo(), "retry")
+            with self.assertRaises(OSError):
+                retry.redo()
+            fail["redo"] = False
+            self.assertEqual(retry.redo(), "retry")
 
     def test_phase3_scripts_syntax(self):
         for name in ("install-phase3.sh", "rollback-phase3.sh"):
