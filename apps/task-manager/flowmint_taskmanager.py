@@ -6,7 +6,6 @@ from collections import deque
 import os
 import pathlib
 import platform
-import re
 import shlex
 import signal
 import subprocess
@@ -652,12 +651,12 @@ def run_gui() -> int:
             reset.connect("clicked", self._on_reset_history)
             toolbar.pack_end(reset, False, False, 0)
             box.pack_start(toolbar, False, False, 0)
-            self._history_store = Gtk.ListStore(int, str, str, float, float)
+            self._history_store = Gtk.ListStore(int, str, float, float, float)
             view = Gtk.TreeView(model=self._history_store)
             for title, idx, width in [
                 ("Nama", 1, 220),
                 ("PID", 0, 80),
-                ("Waktu CPU (sesi)", 2, 150),
+                ("Waktu CPU sesi (detik)", 2, 170),
                 ("CPU (%)", 3, 100),
                 ("Memori (MiB)", 4, 130),
             ]:
@@ -829,7 +828,7 @@ def run_gui() -> int:
                 entries.append((pid, name, total, cpu, memory))
             self._history_store.clear()
             for pid, name, total, cpu, memory in sorted(entries, key=lambda item: item[2], reverse=True):
-                self._history_store.append([pid, name, f"{total:.1f} s", cpu, memory])
+                self._history_store.append([pid, name, total, cpu, memory])
 
         def _refresh_users(self, rows):
             self._users_store.clear()

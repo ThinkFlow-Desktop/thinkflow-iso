@@ -170,6 +170,48 @@ def get_drive_usage(path: pathlib.Path) -> tuple[int, int, int, float]:
         return 0, 0, 0, 0.0
 
 
+TAG_COLORS = {
+    "Penting": ("#E2231A", "🔴"),
+    "Kerja": ("#F5B731", "🟡"),
+    "Desain": ("#38BDF8", "🔵"),
+    "Selesai": ("#34D399", "🟢"),
+}
+
+
+def tags_file(path: pathlib.Path | None = None) -> pathlib.Path:
+    return path or (pathlib.Path.home() / ".config/flowmint/file-tags.json")
+
+
+def load_file_tags(path: pathlib.Path | None = None) -> dict[str, str]:
+    p = tags_file(path)
+    if p.is_file():
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return {str(k): str(v) for k, v in data.items()}
+        except (OSError, json.JSONDecodeError):
+            pass
+    return {}
+
+
+def save_file_tags(tags: dict[str, str], path: pathlib.Path | None = None) -> pathlib.Path:
+    p = tags_file(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(tags, indent=2) + "\n", encoding="utf-8")
+    return p
+
+
+def set_file_tag(target: pathlib.Path, tag_name: str | None, path: pathlib.Path | None = None) -> dict[str, str]:
+    tags = load_file_tags(path)
+    key = str(target.resolve())
+    if tag_name:
+        tags[key] = tag_name
+    else:
+        tags.pop(key, None)
+    save_file_tags(tags, path)
+    return tags
+
+
 def config_path() -> pathlib.Path:
     return pathlib.Path.home() / ".config/flowmint/files.json"
 
@@ -1136,6 +1178,52 @@ def run_gui(start_dir: str | None = None) -> int:
     .w11-drive-bar-warn progress {
         background-color: #E2231A;
     }
+    .lun-header {
+        padding: 6px 12px;
+        min-height: 44px;
+        border: none;
+        box-shadow: none;
+    }
+    .lun-pill {
+        border-radius: 999px;
+        padding: 2px 5px;
+        background-color: rgba(255, 255, 255, 0.08);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+    }
+    .lun-pill button {
+        border: none;
+        background-image: none;
+        background-color: transparent;
+        box-shadow: none;
+        border-radius: 999px;
+        min-width: 28px;
+        min-height: 26px;
+        padding: 2px 6px;
+    }
+    .lun-pill button:hover {
+        background-color: rgba(255, 255, 255, 0.14);
+    }
+    .lun-win-close:hover {
+        background-color: #E2231A;
+        color: #FFFFFF;
+    }
+    .lun-title-btn {
+        border: none;
+        background-image: none;
+        background-color: transparent;
+        box-shadow: none;
+        font-size: 10.5pt;
+        font-weight: bold;
+        padding: 3px 12px;
+        border-radius: 999px;
+    }
+    .lun-title-btn:hover {
+        background-color: rgba(255, 255, 255, 0.09);
+    }
+    .lun-search-revealer {
+        padding: 4px 12px 6px 12px;
+    }
     .w11-qa-card {
         border-radius: 8px;
         padding: 10px 14px;
@@ -1883,8 +1971,14 @@ def run_gui(start_dir: str | None = None) -> int:
                     if grid_pb is None:
                         grid_pb = self.win._load_theme_icon(theme, icon_name, grid_px)
 
+                disp_name = str(it["name"])
+                if isinstance(full_path, pathlib.Path):
+                    t_name = self.win.file_tags.get(str(full_path.resolve()))
+                    if t_name and t_name in TAG_COLORS:
+                        disp_name = f"{TAG_COLORS[t_name][1]} {disp_name}"
+
                 self.store.append([
-                    small_pb, str(it["name"]), str(it["mtime"]), str(it["type"]),
+                    small_pb, disp_name, str(it["mtime"]), str(it["type"]),
                     str(it["size"]), str(it["path"]), is_dir, int(it["size_bytes"]), grid_pb,
                 ])
 
@@ -1969,6 +2063,7 @@ def run_gui(start_dir: str | None = None) -> int:
             self._search_debounce_id = 0
             self._pc_expanded = True
             self._undo = UndoStack()
+            self.file_tags = load_file_tags()
             self._folder_pb_cache: dict[tuple[str, int], GdkPixbuf.Pixbuf] = {}
             self._trash_files_dir = (pathlib.Path.home() / ".local/share/Trash/files").resolve()
 
@@ -1979,137 +2074,79 @@ def run_gui(start_dir: str | None = None) -> int:
             for sig in ("mount-added", "mount-removed", "volume-added", "volume-removed"):
                 self._vol_monitor.connect(sig, lambda *_a: self._populate_sidebar())
 
-            root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-            self.add(root)
+            # LunariaOS-style Unified Single CSD HeaderBar with Floating Pill Controls
+            header = Gtk.HeaderBar()
+            header.set_show_close_button(False)
+            header.get_style_context().add_class("lun-header")
+            self.set_titlebar(header)
 
-            # Row 1: Windows 11 Top Tab Bar (spanning full window width at the very top)
-            self._top_tabbar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
-            self._top_tabbar.get_style_context().add_class("w11-top-tabbar")
-            self._tab_pills_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
-            self._top_tabbar.pack_start(self._tab_pills_box, False, False, 0)
-            add_tab_btn = Gtk.Button.new_from_icon_name("list-add-symbolic", Gtk.IconSize.MENU)
-            add_tab_btn.set_relief(Gtk.ReliefStyle.NONE)
-            add_tab_btn.set_tooltip_text("Tab Baru (Ctrl+T)")
-            add_tab_btn.connect("clicked", lambda _w: self.add_tab(self._active_tab().current, start_in_hub=self._active_tab().is_home_hub))
-            self._top_tabbar.pack_start(add_tab_btn, False, False, 2)
-            root.pack_start(self._top_tabbar, False, False, 0)
-
-            self._notebook = Gtk.Notebook()
-            self._notebook.set_show_tabs(False)
-            self._notebook.set_show_border(False)
-            self._notebook.connect("switch-page", self._on_tab_switched)
-
-            # Navigation & Breadcrumb Bar (Row 3 — packed after Command Bar below)
-            navbar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-            navbar.get_style_context().add_class("w11-navbar")
-
+            # Left Floating Pill: [ ◀  ▶  ↑ ]
+            nav_pill = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
+            nav_pill.get_style_context().add_class("lun-pill")
             self._back_btn = self._icon_btn("go-previous-symbolic", "Kembali (Alt+Left)", lambda _w: self._active_tab().go_back())
             self._fwd_btn = self._icon_btn("go-next-symbolic", "Maju (Alt+Right)", lambda _w: self._active_tab().go_forward())
             self._up_btn = self._icon_btn("go-up-symbolic", "Naik satu folder", lambda _w: self._active_tab().navigate(_location_parent(self._active_tab().current)))
-            self._ref_btn = self._icon_btn(
-                "view-refresh-symbolic", "Muat Ulang (F5)",
-                lambda _w: (
-                    self._active_tab()._populate_home_hub() if self._active_tab().is_home_hub
-                    else self._active_tab()._populate_this_pc() if self._active_tab().is_this_pc
-                    else self._active_tab().reload()
-                ),
-            )
-            for b in (self._back_btn, self._fwd_btn, self._up_btn, self._ref_btn):
-                navbar.pack_start(b, False, False, 0)
+            for b in (self._back_btn, self._fwd_btn, self._up_btn):
+                nav_pill.pack_start(b, False, False, 0)
+            header.pack_start(nav_pill)
 
+            # Center Title / Path Entry Stack
             self._addr_stack = Gtk.Stack()
             self._crumb_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
-            self._crumb_box.get_style_context().add_class("w11-crumb-box")
+            self._title_btn = Gtk.Button(label="Home")
+            self._title_btn.set_relief(Gtk.ReliefStyle.NONE)
+            self._title_btn.get_style_context().add_class("lun-title-btn")
+            self._title_btn.set_tooltip_text("Klik untuk ketik lokasi (Ctrl+L)")
+            self._title_btn.connect("clicked", lambda _w: self._focus_path_entry())
+            self._crumb_box.pack_start(self._title_btn, False, False, 0)
             self._addr_stack.add_named(self._crumb_box, "crumbs")
 
             self._path_entry = Gtk.Entry()
+            self._path_entry.set_size_request(340, -1)
             self._path_entry.connect("activate", self._on_path_entered)
             self._path_entry.connect("focus-out-event", lambda _w, _e: self._addr_stack.set_visible_child_name("crumbs"))
             self._addr_stack.add_named(self._path_entry, "entry")
-            navbar.pack_start(self._addr_stack, True, True, 0)
+            header.set_custom_title(self._addr_stack)
 
-            navbar.pack_start(
-                self._icon_btn("document-edit-symbolic", "Ketik path langsung (Ctrl+L)", lambda _w: self._focus_path_entry()),
-                False, False, 0,
-            )
+            # Right Floating Pill 2: Window Controls [ −  ❐  × ]
+            win_pill = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
+            win_pill.get_style_context().add_class("lun-pill")
+            min_b = self._icon_btn("window-minimize-symbolic", "Perkecil", lambda _w: self.iconify())
+            max_b = self._icon_btn("window-maximize-symbolic", "Maksimalkan / Pulihkan", lambda _w: self.unmaximize() if self.is_maximized() else self.maximize())
+            cls_b = self._icon_btn("window-close-symbolic", "Tutup", lambda _w: self.close())
+            cls_b.get_style_context().add_class("lun-win-close")
+            for b in (min_b, max_b, cls_b):
+                win_pill.pack_start(b, False, False, 0)
+            header.pack_end(win_pill)
 
-            self._search_rec_btn = Gtk.ToggleButton()
-            self._search_rec_btn.set_relief(Gtk.ReliefStyle.NONE)
-            self._search_rec_btn.set_image(Gtk.Image.new_from_icon_name("folder-saved-search-symbolic", Gtk.IconSize.MENU))
-            self._search_rec_btn.set_tooltip_text("Cari juga di dalam subfolder (Rekursif)")
-            self._search_rec_btn.connect("toggled", lambda _w: self._on_search_changed(self._search))
-            navbar.pack_end(self._search_rec_btn, False, False, 0)
+            # Right Floating Pill 1: Actions [ 🔍  ⊞  🏷  ⋯ ]
+            act_pill = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
+            act_pill.get_style_context().add_class("lun-pill")
 
-            self._search = Gtk.SearchEntry()
-            self._search.set_placeholder_text("Cari di folder ini...")
-            self._search.set_size_request(195, -1)
-            self._search.connect("search-changed", self._on_search_changed)
-            navbar.pack_end(self._search, False, False, 0)
-
-            # Row 2: Windows 11 Command Bar (placed directly under Top Tab Bar, above Address/Navbar)
-            cmdbar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
-            cmdbar.get_style_context().add_class("w11-cmdbar")
-
-            new_btn = Gtk.MenuButton()
-            new_btn.set_relief(Gtk.ReliefStyle.NONE)
-            new_btn.set_image(Gtk.Image.new_from_icon_name("list-add-symbolic", Gtk.IconSize.MENU))
-            new_btn.set_tooltip_text("Baru (Folder / Dokumen Teks)")
-            new_menu = Gtk.Menu()
-            mi_folder = Gtk.MenuItem(label="Folder Baru")
-            mi_folder.connect("activate", lambda _w: self._action_new_folder())
-            mi_file = Gtk.MenuItem(label="Dokumen Teks Baru")
-            mi_file.connect("activate", lambda _w: self._action_new_file())
-            new_menu.append(mi_folder)
-            new_menu.append(mi_file)
-            templates = list_templates()
-            if templates:
-                new_menu.append(Gtk.SeparatorMenuItem())
-                for tpl in templates:
-                    mi_t = Gtk.MenuItem(label=f"Dari Templat: {tpl.name}")
-                    mi_t.connect("activate", lambda _w, t=tpl: self._action_from_template(t))
-                    new_menu.append(mi_t)
-            new_menu.show_all()
-            new_btn.set_popup(new_menu)
-            cmdbar.pack_start(new_btn, False, False, 0)
-            cmdbar.pack_start(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL), False, False, 2)
-
-            for icon, tip, cb in [
-                ("edit-cut-symbolic", "Potong (Ctrl+X)", lambda _w: self._action_clipboard("cut")),
-                ("edit-copy-symbolic", "Salin (Ctrl+C)", lambda _w: self._action_clipboard("copy")),
-                ("edit-paste-symbolic", "Tempel (Ctrl+V)", lambda _w: self._action_paste()),
-                ("document-edit-symbolic", "Ubah Nama (F2)", lambda _w: self._action_rename()),
-                ("user-trash-symbolic", "Pindah ke Sampah (Del)", lambda _w: self._action_delete(permanent=False)),
-            ]:
-                cmdbar.pack_start(self._icon_btn(icon, tip, cb), False, False, 0)
-
-            cmdbar.pack_start(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL), False, False, 2)
-
-            sort_btn = Gtk.MenuButton()
-            sort_btn.set_relief(Gtk.ReliefStyle.NONE)
-            sort_btn.set_image(Gtk.Image.new_from_icon_name("view-sort-ascending-symbolic", Gtk.IconSize.MENU))
-            sort_btn.set_tooltip_text("Sortir")
-            sort_menu = Gtk.Menu()
-            for lbl, key in [("Nama", "name"), ("Tanggal Diubah", "mtime"), ("Tipe", "type"), ("Ukuran", "size")]:
-                mi = Gtk.MenuItem(label=lbl)
-                mi.connect("activate", lambda _w, k=key: self._set_sort(k))
-                sort_menu.append(mi)
-            sort_menu.append(Gtk.SeparatorMenuItem())
-            mi_order = Gtk.MenuItem(label="Balik Urutan (Naik / Turun)")
-            mi_order.connect("activate", lambda _w: self._toggle_sort_dir())
-            sort_menu.append(mi_order)
-            sort_menu.show_all()
-            sort_btn.set_popup(sort_menu)
-            cmdbar.pack_start(sort_btn, False, False, 0)
+            self._search_toggle = Gtk.ToggleButton()
+            self._search_toggle.set_relief(Gtk.ReliefStyle.NONE)
+            self._search_toggle.set_image(Gtk.Image.new_from_icon_name("system-search-symbolic", Gtk.IconSize.MENU))
+            self._search_toggle.set_tooltip_text("Cari (Ctrl+F)")
+            self._search_toggle.connect("toggled", self._on_toggle_search_bar)
+            act_pill.pack_start(self._search_toggle, False, False, 0)
 
             view_btn = Gtk.MenuButton()
             view_btn.set_relief(Gtk.ReliefStyle.NONE)
             view_btn.set_image(Gtk.Image.new_from_icon_name("view-grid-symbolic", Gtk.IconSize.MENU))
-            view_btn.set_tooltip_text("Tampilan & Ukuran (Ctrl+Shift+1..5)")
+            view_btn.set_tooltip_text("Tampilan & Sortir (Ctrl+Shift+1..5)")
             view_menu = Gtk.Menu()
             for num, (_, _, lbl) in [(1, VIEW_PRESETS[1]), (2, VIEW_PRESETS[2]), (3, VIEW_PRESETS[3]), (4, VIEW_PRESETS[4]), (5, VIEW_PRESETS[5])]:
                 mi = Gtk.MenuItem(label=f"{lbl}  (Ctrl+Shift+{num})")
                 mi.connect("activate", lambda _w, n=num: self._apply_view_preset(n))
                 view_menu.append(mi)
+            view_menu.append(Gtk.SeparatorMenuItem())
+            for lbl, key in [("Sortir: Nama", "name"), ("Sortir: Tanggal Diubah", "mtime"), ("Sortir: Tipe", "type"), ("Sortir: Ukuran", "size")]:
+                mi = Gtk.MenuItem(label=lbl)
+                mi.connect("activate", lambda _w, k=key: self._set_sort(k))
+                view_menu.append(mi)
+            mi_order = Gtk.MenuItem(label="Balik Urutan (Naik / Turun)")
+            mi_order.connect("activate", lambda _w: self._toggle_sort_dir())
+            view_menu.append(mi_order)
             view_menu.append(Gtk.SeparatorMenuItem())
             self._mi_hidden = Gtk.CheckMenuItem(label="File Tersembunyi  (Ctrl+H)")
             self._mi_hidden.set_active(self.show_hidden)
@@ -2117,24 +2154,51 @@ def run_gui(start_dir: str | None = None) -> int:
             view_menu.append(self._mi_hidden)
             view_menu.show_all()
             view_btn.set_popup(view_menu)
-            cmdbar.pack_start(view_btn, False, False, 0)
+            act_pill.pack_start(view_btn, False, False, 0)
+
+            tag_btn = Gtk.MenuButton()
+            tag_btn.set_relief(Gtk.ReliefStyle.NONE)
+            tag_btn.set_image(Gtk.Image.new_from_icon_name("tag-symbolic", Gtk.IconSize.MENU))
+            tag_btn.set_tooltip_text("Beri Tag Warna pada file terpilih")
+            tag_menu = Gtk.Menu()
+            for tname, (_hex, dot) in TAG_COLORS.items():
+                mi_tag = Gtk.MenuItem(label=f"{dot}  {tname}")
+                mi_tag.connect("activate", lambda _w, tn=tname: self._action_tag_selected(tn))
+                tag_menu.append(mi_tag)
+            tag_menu.append(Gtk.SeparatorMenuItem())
+            mi_clear_tag = Gtk.MenuItem(label="Hapus Tag")
+            mi_clear_tag.connect("activate", lambda _w: self._action_tag_selected(None))
+            tag_menu.append(mi_clear_tag)
+            tag_menu.show_all()
+            tag_btn.set_popup(tag_menu)
+            act_pill.pack_start(tag_btn, False, False, 0)
+
+            self._dual_toggle = Gtk.ToggleButton()
+            self._dual_toggle.set_active(False)
+            self._dual_toggle.connect("toggled", lambda b: self._set_dual_pane(b.get_active()))
 
             more_btn = Gtk.MenuButton()
             more_btn.set_relief(Gtk.ReliefStyle.NONE)
             more_btn.set_image(Gtk.Image.new_from_icon_name("view-more-symbolic", Gtk.IconSize.MENU))
-            more_btn.set_tooltip_text("Lainnya: pilih, ubah nama massal, server, urungkan")
+            more_btn.set_tooltip_text("Menu & Aksi Lainnya")
             more_menu = Gtk.Menu()
             for lbl, cb in [
-                ("Urungkan (Ctrl+Z)", lambda _w: self._action_undo()),
-                ("Ulangi (Ctrl+Y)", lambda _w: self._action_redo()),
+                ("Folder Baru  (Ctrl+Shift+N)", lambda _w: self._action_new_folder()),
+                ("Dokumen Teks Baru", lambda _w: self._action_new_file()),
+                ("Tab Baru  (Ctrl+T)", lambda _w: self.add_tab(self._active_tab().current, start_in_hub=self._active_tab().is_home_hub)),
+                ("Jendela Baru  (Ctrl+N)", lambda _w: self._action_new_window()),
                 ("-", None),
-                ("Pilih Semua (Ctrl+A)", lambda _w: self._action_select_all()),
-                ("Pilih Berdasarkan Pola… (Ctrl+S)", lambda _w: self._action_select_pattern()),
-                ("Balik Pilihan (Ctrl+Shift+I)", lambda _w: self._action_invert_selection()),
+                ("Panel Ganda / Dual-Pane  (F3)", lambda _w: self._dual_toggle.set_active(not self._dual_toggle.get_active())),
+                ("Panel Detail Kanan", lambda _w: self._toggle_details_pane_menu()),
                 ("-", None),
-                ("Ubah Nama Massal… (Ctrl+F2)", lambda _w: self._action_batch_rename()),
-                ("Hubungkan ke Server… (Ctrl+K)", lambda _w: self._action_connect_server()),
-                ("Jendela Baru (Ctrl+N)", lambda _w: self._action_new_window()),
+                ("Urungkan  (Ctrl+Z)", lambda _w: self._action_undo()),
+                ("Ulangi  (Ctrl+Y)", lambda _w: self._action_redo()),
+                ("Pilih Semua  (Ctrl+A)", lambda _w: self._action_select_all()),
+                ("Pilih Berdasarkan Pola…  (Ctrl+S)", lambda _w: self._action_select_pattern()),
+                ("Ubah Nama Massal…  (Ctrl+F2)", lambda _w: self._action_batch_rename()),
+                ("Hubungkan ke Server…  (Ctrl+K)", lambda _w: self._action_connect_server()),
+                ("-", None),
+                ("Pengaturan FlowMint Files…", lambda _w: self._open_options_dialog()),
             ]:
                 if lbl == "-":
                     more_menu.append(Gtk.SeparatorMenuItem())
@@ -2144,32 +2208,46 @@ def run_gui(start_dir: str | None = None) -> int:
                     more_menu.append(mi_m)
             more_menu.show_all()
             more_btn.set_popup(more_menu)
-            cmdbar.pack_start(more_btn, False, False, 0)
+            act_pill.pack_start(more_btn, False, False, 0)
+            header.pack_end(act_pill)
 
-            cmdbar.pack_start(
-                self._icon_btn("open-menu-symbolic", "Pengaturan FlowMint Files", lambda _w: self._open_options_dialog()),
-                False, False, 0,
-            )
+            root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+            self.add(root)
 
-            det_toggle = Gtk.ToggleButton()
-            det_toggle.set_relief(Gtk.ReliefStyle.NONE)
-            det_toggle.set_image(Gtk.Image.new_from_icon_name("dialog-information-symbolic", Gtk.IconSize.MENU))
-            det_toggle.set_tooltip_text("Tampilkan / sembunyikan Panel Detail")
-            det_toggle.set_active(self.show_details_pane)
-            det_toggle.connect("toggled", self._on_toggle_details_pane)
-            cmdbar.pack_end(det_toggle, False, False, 0)
+            # Auto-hiding Slim Tab Bar (hidden when only 1 tab so UI stays 100% ultra-clean like LunariaOS)
+            self._top_tabbar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+            self._top_tabbar.get_style_context().add_class("w11-top-tabbar")
+            self._tab_pills_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+            self._top_tabbar.pack_start(self._tab_pills_box, False, False, 0)
+            add_tab_btn = Gtk.Button.new_from_icon_name("list-add-symbolic", Gtk.IconSize.MENU)
+            add_tab_btn.set_relief(Gtk.ReliefStyle.NONE)
+            add_tab_btn.set_tooltip_text("Tab Baru (Ctrl+T)")
+            add_tab_btn.connect("clicked", lambda _w: self.add_tab(self._active_tab().current, start_in_hub=self._active_tab().is_home_hub))
+            self._top_tabbar.pack_start(add_tab_btn, False, False, 2)
+            self._top_tabbar.set_no_show_all(True)
+            root.pack_start(self._top_tabbar, False, False, 0)
 
-            self._dual_toggle = Gtk.ToggleButton()
-            self._dual_toggle.set_relief(Gtk.ReliefStyle.NONE)
-            self._dual_toggle.set_image(Gtk.Image.new_from_icon_name("view-dual-symbolic", Gtk.IconSize.MENU))
-            self._dual_toggle.set_tooltip_text("Panel Ganda / Dual-Pane (F3)")
-            self._dual_toggle.connect("toggled", lambda b: self._set_dual_pane(b.get_active()))
-            cmdbar.pack_end(self._dual_toggle, False, False, 0)
+            # Slide-down Search Bar (only revealed when 🔍 or Ctrl+F is pressed)
+            self._search_rev = Gtk.Revealer()
+            self._search_rev.set_transition_type(Gtk.RevealerTransitionType.SLIDE_DOWN)
+            self._search_rev.set_transition_duration(120)
+            sbar_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            sbar_row.get_style_context().add_class("lun-search-revealer")
+            self._search = Gtk.SearchEntry()
+            self._search.set_placeholder_text("Cari file atau folder...")
+            self._search.connect("search-changed", self._on_search_changed)
+            sbar_row.pack_start(self._search, True, True, 0)
+            self._search_rec_btn = Gtk.ToggleButton(label="Subfolder")
+            self._search_rec_btn.set_tooltip_text("Cari juga di dalam subfolder (Rekursif)")
+            self._search_rec_btn.connect("toggled", lambda _w: self._on_search_changed(self._search))
+            sbar_row.pack_end(self._search_rec_btn, False, False, 0)
+            self._search_rev.add(sbar_row)
+            root.pack_start(self._search_rev, False, False, 0)
 
-            root.pack_start(cmdbar, False, False, 0)
-            root.pack_start(Gtk.Separator(), False, False, 0)
-            root.pack_start(navbar, False, False, 0)
-            root.pack_start(Gtk.Separator(), False, False, 0)
+            self._notebook = Gtk.Notebook()
+            self._notebook.set_show_tabs(False)
+            self._notebook.set_show_border(False)
+            self._notebook.connect("switch-page", self._on_tab_switched)
 
             if self._is_root:
                 root_bar = Gtk.InfoBar()
@@ -2270,6 +2348,58 @@ def run_gui(start_dir: str | None = None) -> int:
             btn.set_tooltip_text(tooltip)
             btn.connect("clicked", cb)
             return btn
+
+        def _on_toggle_search_bar(self, btn):
+            active = btn.get_active()
+            self._search_rev.set_reveal_child(active)
+            if active:
+                self._search.grab_focus()
+            else:
+                self._search.set_text("")
+
+        def _toggle_details_pane_menu(self):
+            self.show_details_pane = not self.show_details_pane
+            self._details_pane.set_visible(self.show_details_pane)
+            self._persist_config()
+
+        def _action_tag_selected(self, tag_name: str | None):
+            sel = self._active_tab().selected_paths()
+            if not sel:
+                self._set_status("Pilih file atau folder dulu untuk memberi Tag warna.")
+                return
+            for p in sel:
+                if isinstance(p, pathlib.Path):
+                    self.file_tags = set_file_tag(p, tag_name)
+            self._reload_all_tabs()
+            self._set_status(f"Tag '{tag_name}' dipasang pada {len(sel)} item." if tag_name else f"Tag dihapus dari {len(sel)} item.")
+
+        def _open_tag_filter(self, tag_name: str):
+            tab = self._active_tab()
+            tab.special_view = None
+            tab.stack.set_visible_child_name(self.view_mode)
+            items = []
+            for pstr, t in self.file_tags.items():
+                if t != tag_name:
+                    continue
+                p = pathlib.Path(pstr)
+                if not p.exists():
+                    continue
+                is_dir = p.is_dir()
+                try:
+                    st = p.stat()
+                    sz_b = 0 if is_dir else st.st_size
+                    mt = datetime.datetime.fromtimestamp(st.st_mtime).strftime("%d/%m/%Y %H:%M")
+                except OSError:
+                    sz_b, mt = 0, "-"
+                ic, ft = guess_icon_and_type(p, is_dir)
+                items.append({
+                    "name": p.name, "path": str(p), "is_dir": is_dir,
+                    "size_bytes": sz_b, "size": "" if is_dir else format_size(sz_b),
+                    "mtime": mt, "icon": ic, "type": ft,
+                })
+            tab._populate_items(items)
+            self._title_btn.set_label(f"{TAG_COLORS[tag_name][1]}  Tag: {tag_name}")
+            self._set_status(f"{len(items)} item dengan Tag '{tag_name}'")
 
         def _is_pinned(self, target: pathlib.Path) -> bool:
             resolved = str(target.resolve())
@@ -2504,6 +2634,21 @@ def run_gui(start_dir: str | None = None) -> int:
             )
             pc_rev.add(pc_box)
             self._sidebar_box.pack_start(pc_rev, False, False, 0)
+
+            self._sidebar_box.pack_start(Gtk.Separator(), False, False, 5)
+            hdr_tag = Gtk.Label(xalign=0)
+            hdr_tag.set_markup("<small><b>Tags</b></small>")
+            hdr_tag.set_margin_start(6)
+            self._sidebar_box.pack_start(hdr_tag, False, False, 2)
+            for tname, (_hex, dot) in TAG_COLORS.items():
+                tb = Gtk.Button()
+                tb.get_style_context().add_class("w11-side-btn")
+                tr = Gtk.Box(spacing=8)
+                tr.pack_start(Gtk.Label(label=dot), False, False, 0)
+                tr.pack_start(Gtk.Label(label=tname, xalign=0), True, True, 0)
+                tb.add(tr)
+                tb.connect("clicked", lambda _w, tn=tname: self._open_tag_filter(tn))
+                self._sidebar_box.pack_start(tb, False, False, 0)
 
             self._sidebar_box.pack_start(Gtk.Separator(), False, False, 5)
             trash_path = self._trash_files_dir
@@ -3020,6 +3165,10 @@ def run_gui(start_dir: str | None = None) -> int:
         def _rebuild_top_tabbar(self):
             for ch in self._tab_pills_box.get_children():
                 self._tab_pills_box.remove(ch)
+            if len(self.tabs) <= 1:
+                self._top_tabbar.hide()
+                return
+            self._top_tabbar.show()
             cur_idx = self._notebook.get_current_page()
             home_pb = svg_to_pixbuf(render_sidebar_icon_svg("Home", SIDEBAR_COLORS["Home"]), 14)
             pc_pb = svg_to_pixbuf(render_sidebar_icon_svg("Drive", SIDEBAR_COLORS["Drive"]), 14)
@@ -3126,48 +3275,12 @@ def run_gui(start_dir: str | None = None) -> int:
             self._on_selection_changed()
 
         def _rebuild_breadcrumbs(self, tab: ExplorerTab):
-            for ch in self._crumb_box.get_children():
-                self._crumb_box.remove(ch)
-            home_pb = svg_to_pixbuf(render_sidebar_icon_svg("Home", SIDEBAR_COLORS["Home"]), 15)
-            hbtn = Gtk.Button()
-            hbtn.set_relief(Gtk.ReliefStyle.NONE)
-            hbtn.set_image(Gtk.Image.new_from_pixbuf(home_pb))
-            hbtn.set_tooltip_text("Home (Beranda)")
-            hbtn.connect("clicked", lambda _w: tab.navigate_home_hub())
-            self._crumb_box.pack_start(hbtn, False, False, 0)
-            self._crumb_box.pack_start(Gtk.Label(label="›"), False, False, 0)
-
-            if tab.is_home_hub or tab.is_this_pc:
-                b = Gtk.Button(label="Home" if tab.is_home_hub else "PC Ini")
-                b.set_relief(Gtk.ReliefStyle.NONE)
-                self._crumb_box.pack_start(b, False, False, 0)
-                self._crumb_box.show_all()
-                return
-            if isinstance(tab.current, pathlib.Path):
-                parts = list(tab.current.parts)
-                accum = pathlib.Path("/")
-                locations = []
-                for i, part in enumerate(parts):
-                    accum = pathlib.Path("/") if i == 0 else accum / part
-                    locations.append(("Sistem" if part == "/" else part, accum))
+            if tab.is_home_hub:
+                self._title_btn.set_label("Home")
+            elif tab.is_this_pc:
+                self._title_btn.set_label("PC Ini")
             else:
-                locations = []
-                current = tab.current
-                while True:
-                    locations.append((_location_name(current) or "Akun", current))
-                    parent = current.get_parent()
-                    if parent is None or parent.get_uri() == current.get_uri():
-                        break
-                    current = parent
-                locations.reverse()
-            for i, (label, location) in enumerate(locations):
-                btn = Gtk.Button(label=label)
-                btn.set_relief(Gtk.ReliefStyle.NONE)
-                btn.connect("clicked", lambda _w, p=location: tab.navigate(p))
-                self._crumb_box.pack_start(btn, False, False, 0)
-                if i < len(locations) - 1:
-                    self._crumb_box.pack_start(Gtk.Label(label="›"), False, False, 0)
-            self._crumb_box.show_all()
+                self._title_btn.set_label(_location_name(tab.current) or "Sistem")
 
         def _focus_path_entry(self):
             self._path_entry.set_text(_location_display(self._active_tab().current))
@@ -3925,6 +4038,7 @@ def run_gui(start_dir: str | None = None) -> int:
             if ctrl and kv in (Gdk.KEY_l, Gdk.KEY_L):
                 self._focus_path_entry(); return True
             if ctrl and kv in (Gdk.KEY_f, Gdk.KEY_F):
+                self._search_toggle.set_active(True)
                 self._search.grab_focus(); return True
             if ctrl and kv in (Gdk.KEY_c, Gdk.KEY_C):
                 self._action_clipboard("copy"); return True

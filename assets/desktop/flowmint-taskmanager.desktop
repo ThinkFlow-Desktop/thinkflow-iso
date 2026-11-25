@@ -2,7 +2,7 @@
 [Desktop Entry]
 Type=Application
 Name=FlowMint Task Manager
-Comment=Pantau proses, performa CPU/RAM, dan aplikasi startup (Ctrl+Shift+Esc)
+Comment=Pantau proses, performa, startup, pengguna, dan layanan (Ctrl+Shift+Esc)
 Exec=flowmint-taskmanager
 Icon=utilities-system-monitor
 Terminal=false
