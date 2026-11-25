@@ -19,7 +19,6 @@
 }
 
 .fm-cc-root {
-    width: 376px;
     margin: 6px;
     padding: 14px;
     spacing: 10px;
@@ -124,14 +123,12 @@
     color: rgba(244, 244, 247, 0.85);
 }
 
-/* Symmetric 2x3 Quick Toggle Pills (content-box math: 142+24+2 = 168px; split: 166+0+2 = 168px) */
+/* Fixed-size 2x3 Quick Toggle Pills (width & height locked permanently in JS) */
 .fm-cc-grid-row {
-    spacing: 10px;
+    spacing: 8px;
 }
 
 .fm-cc-pill {
-    width: 142px;
-    height: 50px;
     border-radius: 22px;
     padding: 0px 12px;
     background-color: rgba(255, 255, 255, 0.09);
@@ -144,13 +141,10 @@
 }
 
 .fm-cc-split-pill {
-    width: 166px;
-    height: 50px;
     padding: 0px;
 }
 
 .fm-cc-split-main {
-    height: 50px;
     padding: 0px 6px 0px 12px;
     border-radius: 22px 0px 0px 22px;
     background-color: transparent;
@@ -158,8 +152,6 @@
 }
 
 .fm-cc-split-arrow {
-    width: 28px;
-    height: 50px;
     padding: 0px 4px;
     border-radius: 0px 22px 22px 0px;
     border-left: 1px solid rgba(255, 255, 255, 0.14);

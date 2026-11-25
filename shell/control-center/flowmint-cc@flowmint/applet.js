@@ -139,10 +139,16 @@ class FlowMintControlCenter extends Applet.IconApplet {
         this.menu.addMenuItem(section);
 
         const root = new St.BoxLayout({ style_class: "fm-cc-root", vertical: true });
+        root.set_width(360);
         section.actor.add_actor(root);
+
+        const INNER_W = 332; // 360 - 14*2 padding (exact fixed layout width)
+        const PILL_W = 162;  // (332 - 8 spacing) / 2
+        const PILL_H = 50;
 
         // 1. Top Utility Header: Battery pill (left) + circular buttons (right)
         const topBar = new St.BoxLayout({ style_class: "fm-cc-topbar", vertical: false });
+        topBar.set_width(INNER_W);
 
         this._batBtn = new St.Button({
             style_class: "fm-cc-bat-pill",
@@ -150,6 +156,8 @@ class FlowMintControlCenter extends Applet.IconApplet {
             can_focus: true,
             track_hover: true,
         });
+        this._batBtn.set_width(80);
+        this._batBtn.set_height(32);
         const batRow = new St.BoxLayout({ vertical: false, style: "spacing: 6px;" });
         this._batIcon = new St.Icon({ icon_name: "battery-good-symbolic", icon_size: 16 });
         this._batLbl = new St.Label({ text: "100%", style_class: "fm-cc-bat-label", y_align: Clutter.ActorAlign.CENTER });
@@ -184,8 +192,9 @@ class FlowMintControlCenter extends Applet.IconApplet {
         topBar.add(topBtns);
         root.add(topBar);
 
-        // 2. Real-time Sliders: Volume + Brightness (with live percentage)
+        // 2. Real-time Sliders: Volume + Brightness (fixed inner width)
         const slidersBox = new St.BoxLayout({ style_class: "fm-cc-sliders", vertical: true });
+        slidersBox.set_width(INNER_W);
 
         const volRow = new St.BoxLayout({ style_class: "fm-cc-slider-row", vertical: false });
         this._volIcon = new St.Icon({ icon_name: "audio-volume-high-symbolic", icon_size: 16 });
@@ -201,9 +210,10 @@ class FlowMintControlCenter extends Applet.IconApplet {
         });
         this._volSlider = new Slider.Slider(0.5);
         this._volSlider.actor.add_style_class_name("fm-cc-slider");
-        this._volSlider.actor.set_x_expand(true);
+        this._volSlider.actor.set_width(226);
         this._volSlider.connect("value-changed", (_s, val) => this._onVolSliderChanged(val));
         this._volPctLbl = new St.Label({ text: "--%", style_class: "fm-cc-slider-pct", y_align: Clutter.ActorAlign.CENTER });
+        this._volPctLbl.set_width(38);
         volRow.add(volMuteBtn, { y_align: St.Align.MIDDLE });
         volRow.add(this._volSlider.actor, { expand: true, x_fill: true, y_align: St.Align.MIDDLE });
         volRow.add(this._volPctLbl, { y_align: St.Align.MIDDLE });
@@ -216,9 +226,10 @@ class FlowMintControlCenter extends Applet.IconApplet {
         });
         this._briSlider = new Slider.Slider(0.5);
         this._briSlider.actor.add_style_class_name("fm-cc-slider");
-        this._briSlider.actor.set_x_expand(true);
+        this._briSlider.actor.set_width(226);
         this._briSlider.connect("value-changed", (_s, val) => this._onBriSliderChanged(val));
         this._briPctLbl = new St.Label({ text: "--%", style_class: "fm-cc-slider-pct", y_align: Clutter.ActorAlign.CENTER });
+        this._briPctLbl.set_width(38);
         briRow.add(briIconWrap, { y_align: St.Align.MIDDLE });
         briRow.add(this._briSlider.actor, { expand: true, x_fill: true, y_align: St.Align.MIDDLE });
         briRow.add(this._briPctLbl, { y_align: St.Align.MIDDLE });
@@ -226,10 +237,11 @@ class FlowMintControlCenter extends Applet.IconApplet {
 
         root.add(slidersBox);
 
-        // 3. Homogeneous 2x3 Quick Toggle Pills + Inline Dropdown Drawer
+        // 3. Fixed-size 2x3 Quick Toggle Pills + Inline Dropdown Drawer
         const row1 = new St.BoxLayout({ style_class: "fm-cc-grid-row", vertical: false });
+        row1.set_width(INNER_W);
         this._wifiTile = this._makeSplitPill(
-            "network-wireless-symbolic", "Wi-Fi", "...",
+            "network-wireless-symbolic", "Wi-Fi", "...", PILL_W, PILL_H,
             () => {
                 const target = this._wifiOn ? "off" : "on";
                 this._wifiOn = !this._wifiOn;
@@ -242,7 +254,7 @@ class FlowMintControlCenter extends Applet.IconApplet {
             () => this._toggleDrawer("wifi")
         );
         this._btTile = this._makeSplitPill(
-            "bluetooth-active-symbolic", "Bluetooth", "...",
+            "bluetooth-active-symbolic", "Bluetooth", "...", PILL_W, PILL_H,
             () => {
                 const action = this._btOn ? "block" : "unblock";
                 this._btOn = !this._btOn;
@@ -254,48 +266,53 @@ class FlowMintControlCenter extends Applet.IconApplet {
             },
             () => this._toggleDrawer("bt")
         );
-        row1.add(this._wifiTile.wrap, { expand: true, x_fill: true });
-        row1.add(this._btTile.wrap, { expand: true, x_fill: true });
+        row1.add(this._wifiTile.wrap);
+        row1.add(this._btTile.wrap);
         root.add(row1);
 
-        // Inline Drawer (appears right below Row 1 like Ubuntu Quick Settings)
+        // Inline Drawer (fixed width = INNER_W)
         this._drawerBox = new St.BoxLayout({ style_class: "fm-cc-drawer", vertical: true });
+        this._drawerBox.set_width(INNER_W);
         this._drawerBox.hide();
         root.add(this._drawerBox);
 
         const row2 = new St.BoxLayout({ style_class: "fm-cc-grid-row", vertical: false });
-        this._nightTile = this._makePill("weather-clear-night-symbolic", "Cahaya Malam", "Mati", () => {
+        row2.set_width(INNER_W);
+        this._nightTile = this._makePill("weather-clear-night-symbolic", "Cahaya Malam", "Mati", PILL_W, PILL_H, () => {
             if (!this._colorSettings) return;
             const next = !this._colorSettings.get_boolean("night-light-enabled");
             this._colorSettings.set_boolean("night-light-enabled", next);
             this._refreshNightAndDnd();
         });
-        this._themeTile = this._makePill("preferences-desktop-theme-symbolic", "Mode Gelap", "FlowMint Dark", () => {
+        this._themeTile = this._makePill("preferences-desktop-theme-symbolic", "Mode Gelap", "FlowMint Dark", PILL_W, PILL_H, () => {
             runAsync([this._modeBin, "toggle"], () => this._refreshThemeAndSaver());
         });
-        row2.add(this._nightTile.wrap, { expand: true, x_fill: true });
-        row2.add(this._themeTile.wrap, { expand: true, x_fill: true });
+        row2.add(this._nightTile.wrap);
+        row2.add(this._themeTile.wrap);
         root.add(row2);
 
         const row3 = new St.BoxLayout({ style_class: "fm-cc-grid-row", vertical: false });
-        this._saverTile = this._makePill("battery-low-symbolic", "Mode Hemat", "Normal", () => {
+        row3.set_width(INNER_W);
+        this._saverTile = this._makePill("battery-low-symbolic", "Mode Hemat", "Normal", PILL_W, PILL_H, () => {
             runAsync([this._modeBin, "saver-toggle"], () => this._refreshThemeAndSaver());
         });
-        this._dndTile = this._makePill("notifications-disabled-symbolic", "Jangan Ganggu", "Mati", () => {
+        this._dndTile = this._makePill("notifications-disabled-symbolic", "Jangan Ganggu", "Mati", PILL_W, PILL_H, () => {
             if (!this._notifSettings) return;
             const curDisp = this._notifSettings.get_boolean("display-notifications");
             this._notifSettings.set_boolean("display-notifications", !curDisp);
             this._refreshNightAndDnd();
         });
-        row3.add(this._saverTile.wrap, { expand: true, x_fill: true });
-        row3.add(this._dndTile.wrap, { expand: true, x_fill: true });
+        row3.add(this._saverTile.wrap);
+        row3.add(this._dndTile.wrap);
         root.add(row3);
 
-        // 4. Compact Workspace Strip
+        // 4. Fixed-width Workspace Strip
         const wsBar = new St.BoxLayout({ style_class: "fm-cc-ws-bar", vertical: false });
+        wsBar.set_width(INNER_W);
         wsBar.add(new St.Icon({ icon_name: "view-grid-symbolic", icon_size: 14, style_class: "fm-cc-ws-label" }), { y_align: St.Align.MIDDLE });
         this._wsRow = new St.BoxLayout({ style_class: "fm-cc-ws-row", vertical: false });
-        wsBar.add(this._wsRow, { expand: true, x_fill: true });
+        this._wsRow.set_width(INNER_W - 22);
+        wsBar.add(this._wsRow);
         root.add(wsBar);
     }
 
@@ -317,7 +334,7 @@ class FlowMintControlCenter extends Applet.IconApplet {
         return lbl;
     }
 
-    _makePill(iconName, title, sub, onClick) {
+    _makePill(iconName, title, sub, width, height, onClick) {
         const btn = new St.Button({
             style_class: "fm-cc-pill",
             x_align: St.Align.START,
@@ -326,9 +343,12 @@ class FlowMintControlCenter extends Applet.IconApplet {
             can_focus: true,
             track_hover: true,
         });
+        btn.set_width(width);
+        btn.set_height(height);
         const row = new St.BoxLayout({ vertical: false, style: "spacing: 8px;" });
         const icon = new St.Icon({ icon_name: iconName, icon_size: 16 });
         const col = new St.BoxLayout({ vertical: true, y_align: Clutter.ActorAlign.CENTER });
+        col.set_width(width - 48);
         const titleLbl = this._makeEllipsizedLabel(title, "fm-cc-pill-title");
         const subLbl = this._makeEllipsizedLabel(sub, "fm-cc-pill-sub");
         col.add(titleLbl);
@@ -340,8 +360,12 @@ class FlowMintControlCenter extends Applet.IconApplet {
         return { wrap: btn, target: btn, titleLbl, subLbl };
     }
 
-    _makeSplitPill(iconName, title, sub, onToggle, onOpenDrawer) {
+    _makeSplitPill(iconName, title, sub, width, height, onToggle, onOpenDrawer) {
         const wrap = new St.BoxLayout({ style_class: "fm-cc-pill fm-cc-split-pill", vertical: false });
+        wrap.set_width(width);
+        wrap.set_height(height);
+        const arrowW = 28;
+        const mainW = width - arrowW - 2;
         const mainBtn = new St.Button({
             style_class: "fm-cc-split-main",
             x_align: St.Align.START,
@@ -350,9 +374,12 @@ class FlowMintControlCenter extends Applet.IconApplet {
             can_focus: true,
             track_hover: true,
         });
-        const row = new St.BoxLayout({ vertical: false, style: "spacing: 8px;" });
+        mainBtn.set_width(mainW);
+        mainBtn.set_height(height);
+        const row = new St.BoxLayout({ vertical: false, style: "spacing: 7px;" });
         const icon = new St.Icon({ icon_name: iconName, icon_size: 16 });
         const col = new St.BoxLayout({ vertical: true, y_align: Clutter.ActorAlign.CENTER });
+        col.set_width(mainW - 42);
         const titleLbl = this._makeEllipsizedLabel(title, "fm-cc-pill-title");
         const subLbl = this._makeEllipsizedLabel(sub, "fm-cc-pill-sub");
         col.add(titleLbl);
@@ -370,9 +397,11 @@ class FlowMintControlCenter extends Applet.IconApplet {
             track_hover: true,
             child: arrowIcon,
         });
+        arrowBtn.set_width(arrowW);
+        arrowBtn.set_height(height);
         arrowBtn.connect("clicked", onOpenDrawer);
 
-        wrap.add(mainBtn, { expand: true, x_fill: true });
+        wrap.add(mainBtn);
         wrap.add(arrowBtn);
         return { wrap, target: wrap, titleLbl, subLbl, arrowIcon };
     }
@@ -777,8 +806,12 @@ class FlowMintControlCenter extends Applet.IconApplet {
 
     _refreshWorkspaces() {
         this._wsRow.destroy_all_children();
-        const count = global.screen.n_workspaces;
+        const count = Math.max(1, global.screen.n_workspaces);
         const activeIdx = global.screen.get_active_workspace_index();
+        const expoW = 54;
+        const gap = 5;
+        const rowW = 310;
+        const btnW = Math.max(24, Math.floor((rowW - expoW - gap * count) / count));
 
         for (let i = 0; i < count; i++) {
             const wsBtn = new St.Button({
@@ -788,13 +821,14 @@ class FlowMintControlCenter extends Applet.IconApplet {
                 track_hover: true,
                 label: `${i + 1}`,
             });
+            wsBtn.set_width(btnW);
             const targetIdx = i;
             wsBtn.connect("clicked", () => {
                 const ws = global.screen.get_workspace_by_index(targetIdx);
                 if (ws) ws.activate(global.get_current_time());
                 this._refreshWorkspaces();
             });
-            this._wsRow.add(wsBtn, { expand: true });
+            this._wsRow.add(wsBtn);
         }
 
         const expoBtn = new St.Button({
@@ -804,6 +838,7 @@ class FlowMintControlCenter extends Applet.IconApplet {
             track_hover: true,
             label: "Expo",
         });
+        expoBtn.set_width(expoW);
         expoBtn.connect("clicked", () => {
             this.menu.close();
             Main.expo.toggle();
