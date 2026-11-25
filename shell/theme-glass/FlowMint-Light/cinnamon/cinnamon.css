@@ -1,0 +1,226 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* FlowMint-Light — Liquid Glass ThinkPad Red-Silver theme for Cinnamon 6.4 (1366x768) */
+
+@import url("/usr/share/themes/Mint-Y-Red/cinnamon/cinnamon.css");
+
+stage {
+    font-size: 9.5pt;
+    color: #16161a;
+}
+
+/* Top bar — frosted light glass */
+.panel-top {
+    background-color: rgba(244, 244, 248, 0.66);
+    border-bottom: 1px solid rgba(20, 20, 28, 0.12);
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.10);
+    color: #16161a;
+    padding: 0 6px;
+}
+
+/* Bottom dock — sleek frosted light glass bar */
+.panel-bottom {
+    background-color: rgba(246, 246, 250, 0.58);
+    border-top: 1px solid rgba(255, 255, 255, 0.72);
+    box-shadow: 0 -2px 14px rgba(0, 0, 0, 0.10);
+    color: #16161a;
+    padding: 0 8px;
+}
+
+.panel-left,
+.panel-right {
+    background-color: rgba(244, 244, 248, 0.68);
+    border-color: rgba(20, 20, 28, 0.12);
+}
+
+/* Applets & hover states */
+.applet-box {
+    padding: 0 6px;
+    border-radius: 6px;
+    transition-duration: 120ms;
+}
+
+.applet-box:hover,
+.applet-box:checked {
+    background-color: rgba(20, 20, 28, 0.08);
+    color: #16161a;
+}
+
+/* Window list / dock icons — compact frosted pill */
+.grouped-window-list-item-box,
+.window-list-item-box {
+    background-color: transparent;
+    border-radius: 6px;
+    margin: 1px 4px;
+    padding: 0 4px;
+    transition-duration: 140ms;
+}
+
+.grouped-window-list-item-box:hover,
+.window-list-item-box:hover {
+    background-color: rgba(20, 20, 28, 0.08);
+}
+
+.grouped-window-list-item-box:active,
+.grouped-window-list-item-box:checked,
+.window-list-item-box:active,
+.window-list-item-box:checked {
+    background-color: transparent;
+    box-shadow: inset 0 -2px 0 0 rgba(20, 20, 28, 0.35);
+}
+
+.grouped-window-list-item-box:focus,
+.window-list-item-box:focus {
+    background-color: rgba(20, 20, 28, 0.10);
+    box-shadow: inset 0 -2px 0 0 #d11a2a;
+}
+
+/* Redesigned Glass Menu — rounded floating card layout */
+.popup-menu-boxpointer,
+.menu {
+    -arrow-border-radius: 16px;
+    -arrow-background-color: rgba(248, 248, 252, 0.88);
+    -arrow-border-width: 1px;
+    -arrow-border-color: rgba(20, 20, 28, 0.12);
+    -arrow-base: 0px;
+    -arrow-rise: 6px;
+    color: #16161a;
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.16);
+}
+
+.popup-menu-content {
+    padding: 12px;
+}
+
+.popup-menu-item {
+    border-radius: 8px;
+    padding: 6px 12px;
+    spacing: 10px;
+}
+
+.popup-menu-item:active {
+    background-color: #d11a2a;
+    color: #ffffff;
+}
+
+.popup-separator-menu-item {
+    background-color: rgba(20, 20, 28, 0.10);
+    height: 1px;
+    margin: 4px 8px;
+}
+
+/* Start Menu internal layout overhaul */
+.menu-favorites-box {
+    margin: 4px 10px 4px 2px;
+    padding: 8px 6px;
+    border-radius: 12px;
+    background-color: rgba(20, 20, 28, 0.04);
+    border: 1px solid rgba(20, 20, 28, 0.08);
+}
+
+.menu-favorites-button {
+    padding: 8px;
+    border-radius: 10px;
+    margin: 2px 0;
+    transition-duration: 120ms;
+}
+
+.menu-favorites-button:hover {
+    background-color: rgba(209, 26, 42, 0.14);
+    box-shadow: inset 2px 0 0 0 #d11a2a;
+}
+
+.menu-search-box:ltr,
+.menu-search-box-rtl {
+    padding: 0 6px 10px 6px;
+}
+
+#menu-search-entry {
+    border-radius: 999px;
+    padding: 7px 14px;
+    min-width: 240px;
+    background-color: rgba(255, 255, 255, 0.85);
+    border: 1px solid rgba(20, 20, 28, 0.16);
+    color: #16161a;
+    caret-color: #d11a2a;
+    selection-background-color: #d11a2a;
+}
+
+#menu-search-entry:focus,
+#menu-search-entry:hover {
+    background-color: #ffffff;
+    border: 1px solid #d11a2a;
+    box-shadow: 0 0 0 2px rgba(209, 26, 42, 0.16);
+}
+
+.menu-categories-box {
+    padding: 4px 10px 4px 4px;
+    border-right: 1px solid rgba(20, 20, 28, 0.08);
+}
+
+.menu-applications-outer-box {
+    padding: 4px 4px 4px 10px;
+}
+
+.menu-category-button,
+.menu-category-button-selected,
+.menu-application-button,
+.menu-application-button-selected {
+    border-radius: 9px;
+    padding: 6px 10px;
+    margin: 1px 0;
+    spacing: 8px;
+    transition-duration: 100ms;
+}
+
+.menu-category-button-selected,
+.menu-application-button-selected {
+    background-color: rgba(209, 26, 42, 0.14);
+    border-left: 3px solid #d11a2a;
+    color: #16161a;
+}
+
+.menu-selected-app-box {
+    margin-top: 8px;
+    padding: 8px 12px 4px 12px;
+    border-top: 1px solid rgba(20, 20, 28, 0.09);
+    text-align: left;
+}
+
+.menu-selected-app-title {
+    font-weight: bold;
+    color: #16161a;
+}
+
+.menu-selected-app-description {
+    color: rgba(22, 22, 26, 0.68);
+    font-size: 8.5pt;
+}
+
+/* Notifications */
+#notification {
+    background-color: rgba(248, 248, 252, 0.88);
+    border: 1px solid rgba(20, 20, 28, 0.12);
+    border-left: 3px solid #d11a2a;
+    border-radius: 12px;
+    color: #16161a;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14);
+}
+
+/* OSD & Modal dialogs */
+.osd-window,
+.workspace-osd,
+.modal-dialog {
+    background-color: rgba(248, 248, 252, 0.90);
+    border: 1px solid rgba(20, 20, 28, 0.14);
+    border-radius: 14px;
+    color: #16161a;
+}
+
+/* Tooltips */
+#Tooltip {
+    background-color: rgba(24, 24, 30, 0.92);
+    border: 1px solid rgba(209, 26, 42, 0.55);
+    border-radius: 7px;
+    color: #ffffff;
+    padding: 4px 8px;
+}

@@ -1,0 +1,142 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* FlowMint F3 Control Center stylesheet (tuned for 1366x768) */
+
+.menu.fm-cc-shell,
+.menu.fm-cc-shell.menu-top,
+.menu.fm-cc-shell.menu-bottom,
+.fm-cc-box {
+    background-color: transparent;
+    border: none;
+    border-width: 0px;
+    border-radius: 0px;
+    box-shadow: none;
+    padding: 0px;
+    margin: 0px;
+    -arrow-background-color: transparent;
+    -arrow-border-width: 0px;
+    -arrow-base: 0px;
+    -arrow-rise: 0px;
+}
+
+.fm-cc-root {
+    width: 316px;
+    margin: 6px;
+    padding: 14px;
+    spacing: 12px;
+    border-radius: 14px;
+    background-color: rgba(24, 24, 30, 0.94);
+    border: 1px solid rgba(255, 255, 255, 0.13);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+    color: #f4f4f7;
+}
+
+.fm-cc-header {
+    font-size: 10pt;
+    font-weight: bold;
+    color: #f4f4f7;
+    padding-bottom: 2px;
+}
+
+.fm-cc-grid-row {
+    spacing: 8px;
+}
+
+.fm-cc-tile {
+    width: 138px;
+    border-radius: 10px;
+    padding: 10px 10px;
+    background-color: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    color: #e8e8ee;
+    transition-duration: 120ms;
+}
+
+.fm-cc-tile:hover {
+    background-color: rgba(255, 255, 255, 0.14);
+}
+
+.fm-cc-tile-active {
+    background-color: rgba(200, 35, 51, 0.88);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    color: #ffffff;
+}
+
+.fm-cc-tile-active:hover {
+    background-color: rgba(230, 0, 18, 0.92);
+}
+
+.fm-cc-tile-title {
+    font-size: 9pt;
+    font-weight: bold;
+}
+
+.fm-cc-tile-sub {
+    font-size: 7.8pt;
+    color: rgba(240, 240, 245, 0.72);
+}
+
+.fm-cc-card {
+    border-radius: 10px;
+    padding: 10px 12px;
+    spacing: 8px;
+    background-color: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.fm-cc-section-label {
+    font-size: 8.3pt;
+    font-weight: bold;
+    color: rgba(230, 232, 240, 0.75);
+}
+
+.fm-cc-vol-row {
+    spacing: 8px;
+}
+
+.fm-cc-small-btn {
+    border-radius: 7px;
+    padding: 5px 9px;
+    background-color: rgba(255, 255, 255, 0.10);
+    color: #f4f4f7;
+    font-size: 8.8pt;
+    transition-duration: 100ms;
+}
+
+.fm-cc-small-btn:hover {
+    background-color: rgba(255, 255, 255, 0.18);
+}
+
+.fm-cc-ws-row {
+    spacing: 6px;
+}
+
+.fm-cc-ws-btn {
+    min-width: 30px;
+    border-radius: 7px;
+    padding: 5px 8px;
+    background-color: rgba(255, 255, 255, 0.09);
+    color: #e4e4ec;
+    font-size: 8.8pt;
+}
+
+.fm-cc-ws-btn:hover {
+    background-color: rgba(255, 255, 255, 0.18);
+}
+
+.fm-cc-ws-active {
+    background-color: #c82333;
+    color: #ffffff;
+    font-weight: bold;
+}
+
+.fm-cc-footer-btn {
+    border-radius: 8px;
+    padding: 7px 10px;
+    background-color: rgba(255, 255, 255, 0.07);
+    color: #e6e6ee;
+    font-size: 8.8pt;
+}
+
+.fm-cc-footer-btn:hover {
+    background-color: rgba(255, 255, 255, 0.15);
+}

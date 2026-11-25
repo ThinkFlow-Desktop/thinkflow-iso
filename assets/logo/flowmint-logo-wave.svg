@@ -1,0 +1,12 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" role="img" aria-label="FlowMint Logo Konsep 1 Flow Wave">
+  <defs>
+    <linearGradient id="bg1" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#26262A"/>
+      <stop offset="1" stop-color="#101012"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="32" fill="url(#bg1)" stroke="#2A2A2D" stroke-width="2"/>
+  <path d="M24 78C40 40 62 40 74 62S104 84 106 48" fill="none" stroke="#E2231A" stroke-width="10" stroke-linecap="round"/>
+  <path d="M24 98C40 62 62 62 74 84S100 100 106 74" fill="none" stroke="#E2231A" stroke-opacity=".45" stroke-width="10" stroke-linecap="round"/>
+</svg>

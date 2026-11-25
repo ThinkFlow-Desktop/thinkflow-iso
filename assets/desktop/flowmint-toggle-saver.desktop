@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[Desktop Entry]
+Type=Application
+Name=FlowMint: Mode Hemat
+Comment=Nyalakan atau matikan blur dan animasi untuk performa maksimal
+Exec=flowmint-mode saver-toggle
+Icon=flowmint-mode-hemat
+Terminal=false
+Categories=Settings;DesktopSettings;

@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[Desktop Entry]
+Type=Application
+Name=FlowMint Android (Waydroid)
+Comment=Buka lingkungan Android Waydroid dalam jendela Weston
+Exec=flowmint-android open
+Icon=phone
+Terminal=false
+Categories=System;Emulator;

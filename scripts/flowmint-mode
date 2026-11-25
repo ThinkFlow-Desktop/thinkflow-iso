@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""FlowMint system mode switcher: Dark/Light theme and Saver mode (Mode hemat)."""
+
+import argparse
+import ast
+import pathlib
+import subprocess
+import sys
+
+BLUR_UUID = "BlurCinnamon@klangman"
+
+
+def pick_icon_theme(preferred: str, fallback: str) -> str:
+    home = pathlib.Path.home()
+    for candidate in ("FlowMint", preferred):
+        for base in (home / ".icons", home / ".local/share/icons", pathlib.Path("/usr/share/icons")):
+            if (base / candidate).is_dir():
+                return candidate
+    return fallback
+
+
+THEMES = {
+    "dark": {
+        "cinnamon": "FlowMint-Dark",
+        "gtk": "Mint-Y-Dark-Red",
+        "wm": "Mint-Y-Dark-Red",
+        "icon": pick_icon_theme("Tela-circle-blue-dark", "ePapirus-Dark"),
+        "color_scheme": "prefer-dark",
+    },
+    "light": {
+        "cinnamon": "FlowMint-Light",
+        "gtk": "Mint-Y-Red",
+        "wm": "Mint-Y-Red",
+        "icon": pick_icon_theme("Tela-circle-blue-light", "ePapirus"),
+        "color_scheme": "prefer-light",
+    },
+}
+
+
+def gsettings_get(schema: str, key: str) -> str:
+    res = subprocess.run(
+        ["gsettings", "get", schema, key],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return res.stdout.strip()
+
+
+def gsettings_set(schema: str, key: str, value: str, dry_run: bool = False) -> None:
+    cmd = ["gsettings", "set", schema, key, value]
+    if dry_run:
+        print("[dry-run]", " ".join(cmd))
+        return
+    subprocess.run(cmd, check=False)
+
+
+def parse_gsettings_list(raw: str) -> list[str]:
+    cleaned = raw.removeprefix("@as ").strip()
+    if not cleaned:
+        return []
+    try:
+        val = ast.literal_eval(cleaned)
+        return [str(x) for x in val] if isinstance(val, list) else []
+    except (SyntaxError, ValueError):
+        return []
+
+
+def format_gsettings_list(items: list[str]) -> str:
+    if not items:
+        return "[]"
+    quoted = ", ".join(f"'{item}'" for item in items)
+    return f"[{quoted}]"
+
+
+def apply_theme(mode: str, dry_run: bool = False) -> None:
+    cfg = THEMES[mode]
+    gsettings_set("org.cinnamon.theme", "name", cfg["cinnamon"], dry_run)
+    gsettings_set("org.cinnamon.desktop.interface", "gtk-theme", cfg["gtk"], dry_run)
+    gsettings_set("org.cinnamon.desktop.wm.preferences", "theme", cfg["wm"], dry_run)
+    gsettings_set("org.cinnamon.desktop.interface", "icon-theme", cfg["icon"], dry_run)
+    gsettings_set("org.x.apps.portal", "color-scheme", cfg["color_scheme"], dry_run)
+
+
+def current_theme_mode() -> str:
+    cur = gsettings_get("org.cinnamon.theme", "name").strip("'\"")
+    return "light" if cur == THEMES["light"]["cinnamon"] else "dark"
+
+
+def set_saver_mode(enabled: bool, dry_run: bool = False) -> None:
+    exts = parse_gsettings_list(gsettings_get("org.cinnamon", "enabled-extensions"))
+    if enabled:
+        exts = [e for e in exts if e != BLUR_UUID]
+        gsettings_set("org.cinnamon", "enabled-extensions", format_gsettings_list(exts), dry_run)
+        gsettings_set("org.cinnamon", "desktop-effects", "false", dry_run)
+    else:
+        if BLUR_UUID not in exts:
+            exts.append(BLUR_UUID)
+        gsettings_set("org.cinnamon", "enabled-extensions", format_gsettings_list(exts), dry_run)
+        gsettings_set("org.cinnamon", "desktop-effects", "true", dry_run)
+
+
+def is_saver_enabled() -> bool:
+    exts = parse_gsettings_list(gsettings_get("org.cinnamon", "enabled-extensions"))
+    effects = gsettings_get("org.cinnamon", "desktop-effects")
+    return (BLUR_UUID not in exts) and (effects == "false")
+
+
+def print_status() -> None:
+    print(f"theme={current_theme_mode()}")
+    print(f"cinnamon_theme={gsettings_get('org.cinnamon.theme', 'name')}")
+    print(f"gtk_theme={gsettings_get('org.cinnamon.desktop.interface', 'gtk-theme')}")
+    print(f"saver_mode={'on' if is_saver_enabled() else 'off'}")
+    print(f"desktop_effects={gsettings_get('org.cinnamon', 'desktop-effects')}")
+    print(f"enabled_extensions={gsettings_get('org.cinnamon', 'enabled-extensions')}")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="FlowMint Dark/Light & Mode Hemat controller")
+    parser.add_argument(
+        "action",
+        choices=["dark", "light", "toggle", "saver-on", "saver-off", "saver-toggle", "status"],
+    )
+    parser.add_argument("--dry-run", action="store_true", help="Print gsettings commands without applying")
+    args = parser.parse_args(argv)
+
+    if args.action in ("dark", "light"):
+        apply_theme(args.action, dry_run=args.dry_run)
+    elif args.action == "toggle":
+        target = "light" if current_theme_mode() == "dark" else "dark"
+        apply_theme(target, dry_run=args.dry_run)
+    elif args.action == "saver-on":
+        set_saver_mode(True, dry_run=args.dry_run)
+    elif args.action == "saver-off":
+        set_saver_mode(False, dry_run=args.dry_run)
+    elif args.action == "saver-toggle":
+        set_saver_mode(not is_saver_enabled(), dry_run=args.dry_run)
+    elif args.action == "status":
+        print_status()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

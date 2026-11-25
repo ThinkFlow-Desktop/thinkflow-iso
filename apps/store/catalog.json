@@ -1,0 +1,112 @@
+[
+  {
+    "id": "firefox",
+    "name": "Mozilla Firefox",
+    "category": "Browser",
+    "source": "apt",
+    "package": "firefox",
+    "binary": "firefox",
+    "icon": "firefox",
+    "description": "Peramban web cepat, privat, dan sumber terbuka."
+  },
+  {
+    "id": "chromium",
+    "name": "Chromium",
+    "category": "Browser",
+    "source": "flatpak",
+    "package": "org.chromium.Chromium",
+    "binary": "",
+    "icon": "chromium",
+    "description": "Peramban web sumber terbuka berbasis Blink."
+  },
+  {
+    "id": "libreoffice",
+    "name": "LibreOffice",
+    "category": "Produktivitas",
+    "source": "apt",
+    "package": "libreoffice",
+    "binary": "libreoffice",
+    "icon": "libreoffice-startcenter",
+    "description": "Paket perkantoran lengkap (dokumen, spreadsheet, presentasi)."
+  },
+  {
+    "id": "obsidian",
+    "name": "Obsidian",
+    "category": "Produktivitas",
+    "source": "flatpak",
+    "package": "md.obsidian.Obsidian",
+    "binary": "",
+    "icon": "accessories-text-editor",
+    "description": "Catatan Markdown berbasis vault lokal."
+  },
+  {
+    "id": "vlc",
+    "name": "VLC Media Player",
+    "category": "Multimedia",
+    "source": "apt",
+    "package": "vlc",
+    "binary": "vlc",
+    "icon": "vlc",
+    "description": "Pemutar video dan audio lintas format."
+  },
+  {
+    "id": "gimp",
+    "name": "GIMP",
+    "category": "Multimedia",
+    "source": "apt",
+    "package": "gimp",
+    "binary": "gimp",
+    "icon": "gimp",
+    "description": "Editor gambar raster sumber terbuka."
+  },
+  {
+    "id": "obs",
+    "name": "OBS Studio",
+    "category": "Multimedia",
+    "source": "flatpak",
+    "package": "com.obsproject.Studio",
+    "binary": "",
+    "icon": "camera-video",
+    "description": "Perekam layar dan streaming video."
+  },
+  {
+    "id": "git",
+    "name": "Git",
+    "category": "Pengembangan",
+    "source": "apt",
+    "package": "git",
+    "binary": "git",
+    "icon": "utilities-terminal",
+    "description": "Sistem kontrol versi terdistribusi."
+  },
+  {
+    "id": "vscode",
+    "name": "Visual Studio Code",
+    "category": "Pengembangan",
+    "source": "flatpak",
+    "package": "com.visualstudio.code",
+    "binary": "code",
+    "icon": "accessories-text-editor",
+    "description": "Editor kode ringan dengan ekosistem ekstensi luas."
+  },
+  {
+    "id": "wine-file",
+    "name": "Pasang Aplikasi Windows (.exe / .msi)",
+    "category": "Windows (Wine)",
+    "source": "wine",
+    "package": "",
+    "binary": "",
+    "icon": "application-x-ms-dos-executable",
+    "description": "Pilih installer .exe atau .msi untuk dijalankan dalam prefix Wine terpisah."
+  },
+  {
+    "id": "android-apk",
+    "name": "Pasang Aplikasi Android (.apk)",
+    "category": "Android (APK)",
+    "source": "apk",
+    "package": "",
+    "binary": "",
+    "icon": "application-vnd.android.package-archive",
+    "description": "Pilih file .apk lokal untuk dipasang ke Waydroid."
+  }
+]

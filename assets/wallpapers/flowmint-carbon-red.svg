@@ -1,0 +1,29 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1366 768" width="1366" height="768">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0b0b0f"/>
+      <stop offset="55%" stop-color="#14141b"/>
+      <stop offset="100%" stop-color="#1e0d12"/>
+    </linearGradient>
+    <radialGradient id="redGlow" cx="76%" cy="34%" r="48%">
+      <stop offset="0%" stop-color="#e60012" stop-opacity="0.34"/>
+      <stop offset="50%" stop-color="#9e0917" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#0b0b0f" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="coolGlow" cx="20%" cy="78%" r="42%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#0b0b0f" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1366" height="768" fill="url(#bg)"/>
+  <rect width="1366" height="768" fill="url(#redGlow)"/>
+  <rect width="1366" height="768" fill="url(#coolGlow)"/>
+  <g fill="none" stroke="#ffffff" stroke-opacity="0.045" stroke-width="1">
+    <path d="M-40 620 L640 -40"/>
+    <path d="M180 808 L980 8"/>
+    <path d="M520 808 L1380 -52"/>
+  </g>
+  <circle cx="1038" cy="260" r="14" fill="#e60012" fill-opacity="0.88"/>
+  <circle cx="1038" cy="260" r="36" fill="none" stroke="#e60012" stroke-opacity="0.25" stroke-width="1.5"/>
+</svg>

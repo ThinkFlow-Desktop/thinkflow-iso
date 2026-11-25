@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[Desktop Entry]
+Type=Application
+Name=FlowMint Store
+Comment=Pasang aplikasi populer satu klik (apt, Flatpak, Wine, APK)
+Exec=flowmint-store
+Icon=system-software-install
+Terminal=false
+Categories=System;PackageManager;

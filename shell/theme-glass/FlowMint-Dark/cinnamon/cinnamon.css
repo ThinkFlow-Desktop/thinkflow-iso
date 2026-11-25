@@ -1,0 +1,226 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* FlowMint-Dark — Liquid Glass ThinkPad Red-Black theme for Cinnamon 6.4 (1366x768) */
+
+@import url("/usr/share/themes/Mint-Y-Dark-Red/cinnamon/cinnamon.css");
+
+stage {
+    font-size: 9.5pt;
+    color: #f2f2f5;
+}
+
+/* Top bar — translucent carbon glass, pairs with Blur Cinnamon Dual Kawase */
+.panel-top {
+    background-color: rgba(14, 14, 18, 0.56);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+    color: #f4f4f7;
+    padding: 0 6px;
+}
+
+/* Bottom dock — sleek frosted glass bar */
+.panel-bottom {
+    background-color: rgba(14, 14, 20, 0.46);
+    border-top: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: 0 -2px 14px rgba(0, 0, 0, 0.32);
+    color: #f4f4f7;
+    padding: 0 8px;
+}
+
+.panel-left,
+.panel-right {
+    background-color: rgba(14, 14, 18, 0.58);
+    border-color: rgba(255, 255, 255, 0.12);
+}
+
+/* Applets & hover states */
+.applet-box {
+    padding: 0 6px;
+    border-radius: 6px;
+    transition-duration: 120ms;
+}
+
+.applet-box:hover,
+.applet-box:checked {
+    background-color: rgba(255, 255, 255, 0.12);
+    color: #ffffff;
+}
+
+/* Window list / dock icons — compact clean glass pill, no heavy colored box */
+.grouped-window-list-item-box,
+.window-list-item-box {
+    background-color: transparent;
+    border-radius: 6px;
+    margin: 1px 4px;
+    padding: 0 4px;
+    transition-duration: 140ms;
+}
+
+.grouped-window-list-item-box:hover,
+.window-list-item-box:hover {
+    background-color: rgba(255, 255, 255, 0.11);
+}
+
+.grouped-window-list-item-box:active,
+.grouped-window-list-item-box:checked,
+.window-list-item-box:active,
+.window-list-item-box:checked {
+    background-color: transparent;
+    box-shadow: inset 0 -2px 0 0 rgba(255, 255, 255, 0.50);
+}
+
+.grouped-window-list-item-box:focus,
+.window-list-item-box:focus {
+    background-color: rgba(255, 255, 255, 0.13);
+    box-shadow: inset 0 -2px 0 0 #e60012;
+}
+
+/* Redesigned Glass Menu — rounded floating card layout */
+.popup-menu-boxpointer,
+.menu {
+    -arrow-border-radius: 16px;
+    -arrow-background-color: rgba(16, 16, 22, 0.84);
+    -arrow-border-width: 1px;
+    -arrow-border-color: rgba(255, 255, 255, 0.14);
+    -arrow-base: 0px;
+    -arrow-rise: 6px;
+    color: #f4f4f7;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+}
+
+.popup-menu-content {
+    padding: 12px;
+}
+
+.popup-menu-item {
+    border-radius: 8px;
+    padding: 6px 12px;
+    spacing: 10px;
+}
+
+.popup-menu-item:active {
+    background-color: rgba(230, 0, 18, 0.85);
+    color: #ffffff;
+}
+
+.popup-separator-menu-item {
+    background-color: rgba(255, 255, 255, 0.10);
+    height: 1px;
+    margin: 4px 8px;
+}
+
+/* Start Menu internal layout overhaul */
+.menu-favorites-box {
+    margin: 4px 10px 4px 2px;
+    padding: 8px 6px;
+    border-radius: 12px;
+    background-color: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.menu-favorites-button {
+    padding: 8px;
+    border-radius: 10px;
+    margin: 2px 0;
+    transition-duration: 120ms;
+}
+
+.menu-favorites-button:hover {
+    background-color: rgba(230, 0, 18, 0.28);
+    box-shadow: inset 2px 0 0 0 #e60012;
+}
+
+.menu-search-box:ltr,
+.menu-search-box-rtl {
+    padding: 0 6px 10px 6px;
+}
+
+#menu-search-entry {
+    border-radius: 999px;
+    padding: 7px 14px;
+    min-width: 240px;
+    background-color: rgba(255, 255, 255, 0.07);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    color: #ffffff;
+    caret-color: #e60012;
+    selection-background-color: #e60012;
+}
+
+#menu-search-entry:focus,
+#menu-search-entry:hover {
+    background-color: rgba(255, 255, 255, 0.11);
+    border: 1px solid rgba(230, 0, 18, 0.85);
+    box-shadow: 0 0 0 2px rgba(230, 0, 18, 0.22);
+}
+
+.menu-categories-box {
+    padding: 4px 10px 4px 4px;
+    border-right: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.menu-applications-outer-box {
+    padding: 4px 4px 4px 10px;
+}
+
+.menu-category-button,
+.menu-category-button-selected,
+.menu-application-button,
+.menu-application-button-selected {
+    border-radius: 9px;
+    padding: 6px 10px;
+    margin: 1px 0;
+    spacing: 8px;
+    transition-duration: 100ms;
+}
+
+.menu-category-button-selected,
+.menu-application-button-selected {
+    background-color: rgba(230, 0, 18, 0.26);
+    border-left: 3px solid #e60012;
+    color: #ffffff;
+}
+
+.menu-selected-app-box {
+    margin-top: 8px;
+    padding: 8px 12px 4px 12px;
+    border-top: 1px solid rgba(255, 255, 255, 0.09);
+    text-align: left;
+}
+
+.menu-selected-app-title {
+    font-weight: bold;
+    color: #ffffff;
+}
+
+.menu-selected-app-description {
+    color: rgba(244, 244, 247, 0.72);
+    font-size: 8.5pt;
+}
+
+/* Notifications */
+#notification {
+    background-color: rgba(18, 18, 24, 0.84);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-left: 3px solid #e60012;
+    border-radius: 12px;
+    color: #f4f4f7;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+}
+
+/* OSD & Modal dialogs */
+.osd-window,
+.workspace-osd,
+.modal-dialog {
+    background-color: rgba(18, 18, 24, 0.86);
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    border-radius: 14px;
+    color: #f4f4f7;
+}
+
+/* Tooltips */
+#Tooltip {
+    background-color: rgba(14, 14, 18, 0.92);
+    border: 1px solid rgba(230, 0, 18, 0.55);
+    border-radius: 7px;
+    color: #ffffff;
+    padding: 4px 8px;
+}

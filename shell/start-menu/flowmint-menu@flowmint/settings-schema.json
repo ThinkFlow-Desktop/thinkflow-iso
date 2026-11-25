@@ -1,0 +1,17 @@
+{
+  "menu-icon": {
+    "type": "iconfilechooser",
+    "default": "start-here",
+    "description": "Ikon tombol Start (bawaan: logo FlowMint)"
+  },
+  "menu-label": {
+    "type": "entry",
+    "default": "",
+    "description": "Teks label di samping ikon Start (kosongkan untuk ikon saja)"
+  },
+  "overlay-key": {
+    "type": "keybinding",
+    "default": "Super_L",
+    "description": "Pintasan keyboard untuk membuka FlowMint Start Menu"
+  }
+}

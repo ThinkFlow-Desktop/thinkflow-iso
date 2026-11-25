@@ -1,0 +1,190 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* FlowMint 3-column Start Menu stylesheet (tuned for 1366x768) */
+
+.menu.fm-popup-shell,
+.menu.fm-popup-shell.menu-top,
+.menu.fm-popup-shell.menu-bottom,
+.fm-popup-box {
+    background-color: transparent;
+    border: none;
+    border-width: 0px;
+    border-radius: 0px;
+    box-shadow: none;
+    padding: 0px;
+    margin: 0px;
+    -arrow-background-color: transparent;
+    -arrow-border-width: 0px;
+    -arrow-base: 0px;
+    -arrow-rise: 0px;
+}
+
+.fm-menu-root {
+    min-height: 465px;
+    max-height: 495px;
+    padding: 0;
+    margin: 6px;
+    border-radius: 14px;
+    border: 1px solid rgba(255, 255, 255, 0.13);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+}
+
+.fm-sidebar {
+    width: 176px;
+    background-color: rgba(44, 45, 52, 0.96);
+    border-radius: 14px 0 0 14px;
+    padding: 16px 12px 14px 12px;
+    spacing: 4px;
+}
+
+.fm-avatar-box {
+    padding: 4px 0 10px 0;
+    spacing: 8px;
+}
+
+.fm-avatar {
+    width: 64px;
+    height: 64px;
+    border-radius: 32px;
+    background-size: cover;
+    background-position: center;
+    background-color: transparent;
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35);
+}
+
+.fm-username {
+    font-size: 10.5pt;
+    font-weight: bold;
+    color: #f4f4f7;
+    text-align: center;
+}
+
+.fm-divider {
+    height: 1px;
+    background-color: rgba(255, 255, 255, 0.10);
+    margin: 6px 2px;
+}
+
+.fm-side-btn {
+    border-radius: 7px;
+    padding: 6px 8px;
+    spacing: 10px;
+    color: #e8e8ee;
+    font-size: 9.5pt;
+    transition-duration: 100ms;
+}
+
+.fm-side-btn:hover {
+    background-color: rgba(255, 255, 255, 0.10);
+    color: #ffffff;
+}
+
+.fm-power-row {
+    padding-top: 10px;
+    spacing: 12px;
+}
+
+.fm-power-btn {
+    width: 34px;
+    height: 34px;
+    border-radius: 999px;
+    background-color: rgba(255, 255, 255, 0.14);
+    color: #f0f0f4;
+    transition-duration: 120ms;
+}
+
+.fm-power-btn:hover {
+    background-color: rgba(255, 255, 255, 0.24);
+}
+
+.fm-power-shutdown {
+    background-color: #c82333;
+    color: #ffffff;
+}
+
+.fm-power-shutdown:hover {
+    background-color: #e60012;
+}
+
+.fm-main-area {
+    padding: 12px 12px 12px 10px;
+    spacing: 10px;
+    background-color: rgba(24, 24, 29, 0.96);
+    border-radius: 0 14px 14px 0;
+}
+
+.fm-columns {
+    spacing: 8px;
+}
+
+.fm-categories-scroll {
+    width: 158px;
+}
+
+.fm-categories-box {
+    spacing: 2px;
+    padding-right: 4px;
+}
+
+.fm-cat-btn {
+    border-radius: 6px;
+    padding: 6px 9px;
+    spacing: 8px;
+    color: #dadce2;
+    font-size: 9.3pt;
+    transition-duration: 100ms;
+}
+
+.fm-cat-btn:hover {
+    background-color: rgba(255, 255, 255, 0.08);
+    color: #ffffff;
+}
+
+.fm-cat-btn-active {
+    background-color: rgba(255, 255, 255, 0.12);
+    color: #ffffff;
+    font-weight: bold;
+}
+
+.fm-apps-scroll {
+    width: 276px;
+}
+
+.fm-apps-box {
+    spacing: 2px;
+    padding-right: 6px;
+}
+
+.fm-app-btn {
+    border-radius: 7px;
+    padding: 6px 8px;
+    spacing: 10px;
+    transition-duration: 100ms;
+}
+
+.fm-app-btn:hover {
+    background-color: rgba(255, 255, 255, 0.09);
+}
+
+.fm-app-title {
+    font-size: 9.5pt;
+    color: #f4f4f7;
+}
+
+.fm-app-desc {
+    font-size: 8.2pt;
+    color: rgba(215, 218, 226, 0.62);
+}
+
+.fm-search-entry {
+    border-radius: 5px;
+    padding: 6px 10px;
+    background-color: rgba(34, 35, 42, 0.95);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    color: #f5f5f7;
+    caret-color: #f5f5f7;
+    selection-background-color: #c82333;
+}
+
+.fm-search-entry:focus {
+    border: 1px solid rgba(230, 0, 18, 0.78);
+}

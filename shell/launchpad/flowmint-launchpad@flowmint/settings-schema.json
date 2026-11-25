@@ -1,0 +1,7 @@
+{
+  "launch-key": {
+    "type": "keybinding",
+    "default": "<Super>a",
+    "description": "Pintasan keyboard untuk membuka FlowMint Launchpad"
+  }
+}

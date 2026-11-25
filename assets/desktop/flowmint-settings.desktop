@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[Desktop Entry]
+Type=Application
+Name=FlowMint Settings
+Comment=Pengaturan Sistem, Jaringan, Personalisasi, Akun, dan Update
+Exec=flowmint-settings
+Icon=preferences-system
+Terminal=false
+Categories=Settings;DesktopSettings;

@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+
+# OS & editor
+.DS_Store
+Thumbs.db
+*~
+*.swp
+.vscode/
+
+# Private / copyrighted assets (kept outside public repo)
+assets/private/
+*.naruto*
+*windows-logo*
+
+# Local backups & runtime state
+*.dconf
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.log

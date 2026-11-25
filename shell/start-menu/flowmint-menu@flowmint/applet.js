@@ -1,0 +1,446 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* FlowMint 3-column Start Menu applet for Cinnamon 6.4 */
+
+const Applet = imports.ui.applet;
+const AppFavorites = imports.ui.appFavorites;
+const Cinnamon = imports.gi.Cinnamon;
+const CMenu = imports.gi.CMenu;
+const Clutter = imports.gi.Clutter;
+const Gio = imports.gi.Gio;
+const GLib = imports.gi.GLib;
+const Gtk = imports.gi.Gtk;
+const Main = imports.ui.main;
+const Pango = imports.gi.Pango;
+const PopupMenu = imports.ui.popupMenu;
+const Settings = imports.ui.settings;
+const St = imports.gi.St;
+const Util = imports.misc.util;
+
+const appsys = Cinnamon.AppSystem.get_default();
+
+class FlowMintMenuApplet extends Applet.TextIconApplet {
+    constructor(metadata, orientation, panelHeight, instanceId) {
+        super(orientation, panelHeight, instanceId);
+        this.setAllowedLayout(Applet.AllowedLayout.BOTH);
+
+        this.settings = new Settings.AppletSettings(this, metadata.uuid, instanceId);
+        this.settings.bind("menu-icon", "menuIcon", this._updateIcon.bind(this));
+        this.settings.bind("menu-label", "menuLabel", this._updateIcon.bind(this));
+        this.settings.bind("overlay-key", "overlayKey", this._bindKey.bind(this));
+
+        this._updateIcon();
+        this.set_applet_tooltip("FlowMint Start Menu");
+        this._applet_icon.set_style("icon-size: 18px;");
+
+        this.menuManager = new PopupMenu.PopupMenuManager(this);
+        this.menu = new Applet.AppletPopupMenu(this, orientation);
+        this.menu.setCustomStyleClass("fm-popup-shell");
+        this.menu.box.set_style_class_name("fm-popup-box");
+        this.menuManager.addMenu(this.menu);
+
+        this._allApps = [];
+        this._categories = [];
+        this._activeCategory = "__all__";
+        this._catButtons = {};
+        this._visibleApps = [];
+
+        this._buildUi();
+        this._loadData();
+        this._bindKey();
+
+        this._installedId = appsys.connect("installed-changed", () => this._loadData());
+        this._favId = AppFavorites.getAppFavorites().connect("changed", () => {
+            this._populateSidebarFavorites();
+            if (this._activeCategory === "__favorites__") {
+                this._renderCategory("__favorites__");
+            }
+        });
+
+        this.menu.connect("open-state-changed", (_menu, isOpen) => {
+            if (isOpen) {
+                this._searchEntry.set_text("");
+                this._renderCategory(this._activeCategory);
+                global.stage.set_key_focus(this._searchEntry);
+            }
+        });
+    }
+
+    _updateIcon() {
+        const defaultLogo = `${GLib.get_home_dir()}/.local/share/icons/FlowMint/scalable/apps/distributor-logo.svg`;
+        const iconName = this.menuIcon || (GLib.file_test(defaultLogo, GLib.FileTest.EXISTS) ? defaultLogo : "start-here");
+        if (GLib.file_test(iconName, GLib.FileTest.EXISTS)) {
+            this.set_applet_icon_path(iconName);
+        } else if (iconName.endsWith("-symbolic")) {
+            this.set_applet_icon_symbolic_name(iconName);
+        } else {
+            this.set_applet_icon_name(iconName);
+        }
+        this.set_applet_label(this.menuLabel || "");
+    }
+
+    _bindKey() {
+        Main.keybindingManager.removeHotKey("flowmint-menu-toggle");
+        if (this.overlayKey) {
+            Main.keybindingManager.addHotKey("flowmint-menu-toggle", this.overlayKey, () => {
+                if (!Main.overview.visible && !Main.expo.visible) {
+                    this.menu.toggle();
+                }
+            });
+        }
+    }
+
+    on_applet_clicked() {
+        this.menu.toggle();
+    }
+
+    on_applet_removed_from_panel() {
+        Main.keybindingManager.removeHotKey("flowmint-menu-toggle");
+        if (this._installedId) appsys.disconnect(this._installedId);
+        if (this._favId) AppFavorites.getAppFavorites().disconnect(this._favId);
+        this.settings.finalize();
+    }
+
+    _buildUi() {
+        const section = new PopupMenu.PopupMenuSection();
+        this.menu.addMenuItem(section);
+
+        const root = new St.BoxLayout({ style_class: "fm-menu-root", vertical: false });
+        section.actor.add_actor(root);
+
+        // 1. Left Sidebar
+        const sidebar = new St.BoxLayout({ style_class: "fm-sidebar", vertical: true });
+        root.add(sidebar, { y_fill: true });
+
+        // User avatar + name
+        const avatarBox = new St.BoxLayout({ style_class: "fm-avatar-box", vertical: true, x_align: Clutter.ActorAlign.CENTER });
+        const avatar = new St.Bin({ style_class: "fm-avatar", x_align: St.Align.MIDDLE, y_align: St.Align.MIDDLE });
+        const facePath = GLib.build_filenamev([GLib.get_home_dir(), ".face"]);
+        const acctPath = `/var/lib/AccountsService/icons/${GLib.get_user_name()}`;
+        const avatarPath = GLib.file_test(facePath, GLib.FileTest.EXISTS)
+            ? facePath
+            : (GLib.file_test(acctPath, GLib.FileTest.EXISTS) ? acctPath : null);
+        if (avatarPath) {
+            avatar.set_style(`background-image: url("file://${avatarPath}");`);
+        } else {
+            avatar.set_child(new St.Icon({ icon_name: "avatar-default-symbolic", icon_size: 34 }));
+        }
+        const rawName = GLib.get_real_name();
+        const displayName = (rawName && rawName !== "Unknown") ? rawName : GLib.get_user_name();
+        const nameLabel = new St.Label({ text: displayName, style_class: "fm-username" });
+        avatarBox.add(avatar, { x_align: St.Align.MIDDLE });
+        avatarBox.add(nameLabel, { x_align: St.Align.MIDDLE });
+        sidebar.add(avatarBox);
+
+        sidebar.add(new St.Widget({ style_class: "fm-divider" }));
+
+        // Places
+        const home = GLib.get_home_dir();
+        const places = [
+            { label: "Desktop", icon: "user-desktop", path: GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DESKTOP) || `${home}/Desktop` },
+            { label: "Downloads", icon: "folder-download", path: GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD) || `${home}/Downloads` },
+        ];
+        for (const place of places) {
+            sidebar.add(this._makeSideButton(place.label, place.icon, () => {
+                this.menu.close();
+                Util.spawnCommandLine(`xdg-open "${place.path}"`);
+            }));
+        }
+
+        sidebar.add(new St.Widget({ style_class: "fm-divider" }));
+
+        // Pinned / Favorite apps with text labels
+        this._sidebarFavBox = new St.BoxLayout({ vertical: true, style: "spacing: 2px;" });
+        sidebar.add(this._sidebarFavBox);
+
+        // Spacer + 3 circular power buttons
+        sidebar.add(new St.Bin({ x_expand: true, y_expand: true }), { expand: true });
+        const powerRow = new St.BoxLayout({ style_class: "fm-power-row", x_align: Clutter.ActorAlign.CENTER });
+        powerRow.add(this._makePowerButton("system-lock-screen-symbolic", "Kunci layar", "fm-power-btn", () => {
+            this.menu.close();
+            Util.spawnCommandLine("cinnamon-screensaver-command -l");
+        }));
+        powerRow.add(this._makePowerButton("system-log-out-symbolic", "Keluar sesi", "fm-power-btn", () => {
+            this.menu.close();
+            Util.spawnCommandLine("cinnamon-session-quit --logout");
+        }));
+        powerRow.add(this._makePowerButton("system-shutdown-symbolic", "Matikan perangkat", "fm-power-btn fm-power-shutdown", () => {
+            this.menu.close();
+            Util.spawnCommandLine("cinnamon-session-quit --power-off");
+        }));
+        sidebar.add(powerRow, { x_align: St.Align.MIDDLE });
+
+        // 2. Right Main Area (Categories + Apps + Bottom Search)
+        const mainArea = new St.BoxLayout({ style_class: "fm-main-area", vertical: true });
+        root.add(mainArea, { expand: true, y_fill: true });
+
+        const columns = new St.BoxLayout({ style_class: "fm-columns", vertical: false });
+        mainArea.add(columns, { expand: true, y_fill: true });
+
+        // Middle column: Categories
+        const catScroll = new St.ScrollView({ style_class: "fm-categories-scroll", hscrollbar_policy: Gtk.PolicyType.NEVER, vscrollbar_policy: Gtk.PolicyType.AUTOMATIC });
+        this._catBox = new St.BoxLayout({ style_class: "fm-categories-box", vertical: true });
+        catScroll.add_actor(this._catBox);
+        columns.add(catScroll, { y_fill: true });
+
+        // Right column: Applications
+        const appScroll = new St.ScrollView({ style_class: "fm-apps-scroll", hscrollbar_policy: Gtk.PolicyType.NEVER, vscrollbar_policy: Gtk.PolicyType.AUTOMATIC });
+        this._appBox = new St.BoxLayout({ style_class: "fm-apps-box", vertical: true });
+        appScroll.add_actor(this._appBox);
+        columns.add(appScroll, { expand: true, y_fill: true });
+
+        // Bottom full-width search bar
+        this._searchEntry = new St.Entry({
+            style_class: "fm-search-entry",
+            hint_text: "Cari aplikasi...",
+            can_focus: true,
+            track_hover: true,
+        });
+        this._searchEntry.set_secondary_icon(new St.Icon({ icon_name: "edit-find-symbolic", icon_size: 16 }));
+        this._searchEntry.clutter_text.connect("text-changed", () => this._onSearchChanged());
+        this._searchEntry.clutter_text.connect("activate", () => {
+            if (this._visibleApps.length > 0) {
+                this.menu.close();
+                this._visibleApps[0].open_new_window(-1);
+            }
+        });
+        mainArea.add(this._searchEntry, { x_fill: true });
+    }
+
+    _makeSideButton(label, iconNameOrApp, onClick) {
+        const btn = new St.Button({ style_class: "fm-side-btn", x_align: St.Align.START, x_fill: true, reactive: true });
+        const box = new St.BoxLayout({ vertical: false, style: "spacing: 10px;" });
+        const icon = (typeof iconNameOrApp === "string")
+            ? new St.Icon({ icon_name: iconNameOrApp, icon_type: St.IconType.FULLCOLOR, icon_size: 20 })
+            : iconNameOrApp.create_icon_texture(20);
+        const text = new St.Label({ text: label, y_align: Clutter.ActorAlign.CENTER });
+        text.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        box.add(icon);
+        box.add(text);
+        btn.set_child(box);
+        btn.connect("clicked", onClick);
+        return btn;
+    }
+
+    _makePowerButton(iconName, tooltip, styleClass, onClick) {
+        const btn = new St.Button({ style_class: styleClass, reactive: true });
+        btn.set_child(new St.Icon({ icon_name: iconName, icon_size: 16 }));
+        btn.connect("clicked", onClick);
+        return btn;
+    }
+
+    _loadData() {
+        this._allApps = [];
+        this._categories = [];
+        const seenIds = new Set();
+
+        const tree = appsys.get_tree();
+        const root = tree.get_root_directory();
+        if (root) {
+            const iter = root.iter();
+            let nextType;
+            while ((nextType = iter.next()) !== CMenu.TreeItemType.INVALID) {
+                if (nextType === CMenu.TreeItemType.DIRECTORY) {
+                    const dir = iter.get_directory();
+                    if (dir.get_is_nodisplay()) continue;
+                    const catApps = [];
+                    this._collectDirApps(dir, catApps);
+                    if (catApps.length > 0) {
+                        catApps.sort((a, b) => a.get_name().localeCompare(b.get_name()));
+                        this._categories.push({
+                            id: dir.get_menu_id(),
+                            name: dir.get_name(),
+                            icon: dir.get_icon(),
+                            apps: catApps,
+                        });
+                        for (const app of catApps) {
+                            if (!seenIds.has(app.get_id())) {
+                                seenIds.add(app.get_id());
+                                this._allApps.push(app);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        this._allApps.sort((a, b) => a.get_name().localeCompare(b.get_name()));
+        this._populateSidebarFavorites();
+        this._populateCategories();
+        this._renderCategory("__all__");
+    }
+
+    _collectDirApps(dir, out) {
+        const iter = dir.iter();
+        let nextType;
+        while ((nextType = iter.next()) !== CMenu.TreeItemType.INVALID) {
+            if (nextType === CMenu.TreeItemType.ENTRY) {
+                const entry = iter.get_entry();
+                if (!entry.get_app_info().get_nodisplay()) {
+                    const app = appsys.lookup_app(entry.get_desktop_file_id());
+                    if (app) out.push(app);
+                }
+            } else if (nextType === CMenu.TreeItemType.DIRECTORY) {
+                this._collectDirApps(iter.get_directory(), out);
+            }
+        }
+    }
+
+    _populateSidebarFavorites() {
+        this._sidebarFavBox.destroy_all_children();
+        const favs = AppFavorites.getAppFavorites().getFavorites().slice(0, 6);
+        for (const app of favs) {
+            this._sidebarFavBox.add(this._makeSideButton(app.get_name(), app, () => {
+                this.menu.close();
+                app.open_new_window(-1);
+            }));
+        }
+    }
+
+    _populateCategories() {
+        this._catBox.destroy_all_children();
+        this._catButtons = {};
+
+        this._addCategoryButton("__all__", "All Applications", new St.Icon({ icon_name: "view-app-grid-symbolic", icon_size: 16 }));
+        for (const cat of this._categories) {
+            const icon = cat.icon
+                ? new St.Icon({ gicon: cat.icon, icon_size: 16 })
+                : new St.Icon({ icon_name: "applications-other-symbolic", icon_size: 16 });
+            this._addCategoryButton(cat.id, cat.name, icon);
+        }
+        this._addCategoryButton("__favorites__", "Favorites", new St.Icon({ icon_name: "starred-symbolic", icon_size: 16 }));
+        this._addCategoryButton("__recent__", "Recent Files", new St.Icon({ icon_name: "document-open-recent-symbolic", icon_size: 16 }));
+    }
+
+    _addCategoryButton(id, label, iconActor) {
+        const btn = new St.Button({ style_class: "fm-cat-btn", x_align: St.Align.START, x_fill: true, reactive: true });
+        const box = new St.BoxLayout({ vertical: false, style: "spacing: 8px;" });
+        const text = new St.Label({ text: label, y_align: Clutter.ActorAlign.CENTER });
+        text.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        box.add(iconActor);
+        box.add(text);
+        btn.set_child(box);
+        btn.connect("clicked", () => {
+            this._searchEntry.set_text("");
+            this._renderCategory(id);
+        });
+        this._catButtons[id] = btn;
+        this._catBox.add(btn);
+    }
+
+    _setActiveCategoryStyle(id) {
+        for (const [key, btn] of Object.entries(this._catButtons)) {
+            if (key === id) {
+                btn.add_style_class_name("fm-cat-btn-active");
+            } else {
+                btn.remove_style_class_name("fm-cat-btn-active");
+            }
+        }
+    }
+
+    _renderCategory(id) {
+        this._activeCategory = id;
+        this._setActiveCategoryStyle(id);
+
+        if (id === "__recent__") {
+            this._renderRecentFiles();
+            return;
+        }
+        let list = this._allApps;
+        if (id === "__favorites__") {
+            list = AppFavorites.getAppFavorites().getFavorites();
+        } else if (id !== "__all__") {
+            const found = this._categories.find((c) => c.id === id);
+            list = found ? found.apps : [];
+        }
+        this._renderApps(list);
+    }
+
+    _onSearchChanged() {
+        const query = this._searchEntry.get_text().trim().toLowerCase();
+        if (!query) {
+            this._renderCategory(this._activeCategory);
+            return;
+        }
+        const matches = this._allApps.filter((app) => {
+            const name = (app.get_name() || "").toLowerCase();
+            const desc = (app.get_description() || "").toLowerCase();
+            return name.includes(query) || desc.includes(query);
+        });
+        this._renderApps(matches);
+    }
+
+    _renderApps(apps) {
+        this._appBox.destroy_all_children();
+        this._visibleApps = apps;
+
+        for (const app of apps) {
+            const btn = new St.Button({ style_class: "fm-app-btn", x_align: St.Align.START, x_fill: true, reactive: true });
+            const row = new St.BoxLayout({ vertical: false, style: "spacing: 10px;" });
+            row.add(app.create_icon_texture(28), { y_align: St.Align.MIDDLE });
+
+            const textCol = new St.BoxLayout({ vertical: true, y_align: Clutter.ActorAlign.CENTER });
+            const title = new St.Label({ text: app.get_name(), style_class: "fm-app-title" });
+            title.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+            textCol.add(title);
+
+            const descText = app.get_description();
+            if (descText) {
+                const desc = new St.Label({ text: descText, style_class: "fm-app-desc" });
+                desc.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+                textCol.add(desc);
+            }
+
+            row.add(textCol, { expand: true });
+            btn.set_child(row);
+            btn.connect("clicked", () => {
+                this.menu.close();
+                app.open_new_window(-1);
+            });
+            this._appBox.add(btn);
+        }
+    }
+
+    _renderRecentFiles() {
+        this._appBox.destroy_all_children();
+        this._visibleApps = [];
+        const items = Gtk.RecentManager.get_default().get_items()
+            .filter((it) => it.exists())
+            .sort((a, b) => b.get_modified() - a.get_modified())
+            .slice(0, 15);
+
+        if (items.length === 0) {
+            this._appBox.add(new St.Label({ text: "Belum ada file terbaru.", style_class: "fm-app-desc", style: "padding: 12px;" }));
+            return;
+        }
+
+        for (const item of items) {
+            const btn = new St.Button({ style_class: "fm-app-btn", x_align: St.Align.START, x_fill: true, reactive: true });
+            const row = new St.BoxLayout({ vertical: false, style: "spacing: 10px;" });
+            const gicon = item.get_gicon();
+            const icon = gicon
+                ? new St.Icon({ gicon: gicon, icon_size: 24 })
+                : new St.Icon({ icon_name: "text-x-generic-symbolic", icon_size: 24 });
+            row.add(icon, { y_align: St.Align.MIDDLE });
+
+            const textCol = new St.BoxLayout({ vertical: true });
+            const title = new St.Label({ text: item.get_display_name(), style_class: "fm-app-title" });
+            title.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+            const uri = item.get_uri();
+            const desc = new St.Label({ text: item.get_uri_display(), style_class: "fm-app-desc" });
+            desc.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+            textCol.add(title);
+            textCol.add(desc);
+
+            row.add(textCol, { expand: true });
+            btn.set_child(row);
+            btn.connect("clicked", () => {
+                this.menu.close();
+                Gio.AppInfo.launch_default_for_uri(uri, null);
+            });
+            this._appBox.add(btn);
+        }
+    }
+}
+
+function main(metadata, orientation, panelHeight, instanceId) {
+    return new FlowMintMenuApplet(metadata, orientation, panelHeight, instanceId);
+}

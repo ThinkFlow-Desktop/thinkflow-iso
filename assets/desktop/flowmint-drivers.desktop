@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[Desktop Entry]
+Type=Application
+Name=FlowMint Drivers
+Comment=Deteksi GPU & perangkat keras serta akses Driver Manager Mint
+Exec=flowmint-drivers
+Icon=preferences-desktop-display
+Terminal=false
+Categories=System;Settings;HardwareSettings;

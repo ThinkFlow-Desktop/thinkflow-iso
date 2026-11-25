@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[Desktop Entry]
+Type=Application
+Name=FlowMint: Ganti Dark / Light
+Comment=Ubah tema FlowMint antara mode Gelap dan Terang dalam satu klik
+Exec=flowmint-mode toggle
+Icon=preferences-desktop-theme
+Terminal=false
+Categories=Settings;DesktopSettings;

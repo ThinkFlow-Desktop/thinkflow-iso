@@ -1,0 +1,74 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* FlowMint F4 Launchpad stylesheet (tuned for 1366x768) */
+
+.fm-lp-backdrop {
+    background-color: rgba(10, 10, 15, 0.72);
+}
+
+.fm-lp-panel {
+    width: 920px;
+    height: 550px;
+    padding: 22px 24px;
+    spacing: 16px;
+    border-radius: 18px;
+    background-color: rgba(24, 24, 30, 0.92);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: 0 18px 44px rgba(0, 0, 0, 0.65);
+    color: #f4f4f7;
+}
+
+.fm-lp-search {
+    width: 380px;
+    border-radius: 999px;
+    padding: 8px 16px;
+    background-color: rgba(255, 255, 255, 0.09);
+    border: 1px solid rgba(255, 255, 255, 0.20);
+    color: #ffffff;
+    font-size: 10pt;
+    caret-color: #ffffff;
+    selection-background-color: #c82333;
+}
+
+.fm-lp-search:focus {
+    border: 1px solid rgba(230, 0, 18, 0.80);
+    background-color: rgba(255, 255, 255, 0.13);
+}
+
+.fm-lp-scroll {
+    padding-right: 4px;
+}
+
+.fm-lp-grid-rows {
+    spacing: 10px;
+}
+
+.fm-lp-row {
+    spacing: 10px;
+}
+
+.fm-lp-tile {
+    width: 134px;
+    height: 102px;
+    border-radius: 12px;
+    padding: 10px 6px;
+    background-color: transparent;
+    transition-duration: 120ms;
+}
+
+.fm-lp-tile:hover,
+.fm-lp-tile:focus {
+    background-color: rgba(255, 255, 255, 0.11);
+}
+
+.fm-lp-tile-label {
+    font-size: 8.6pt;
+    color: #f0f0f5;
+    text-align: center;
+    padding-top: 6px;
+}
+
+.fm-lp-empty {
+    font-size: 10pt;
+    color: rgba(220, 222, 232, 0.65);
+    padding: 36px;
+}
