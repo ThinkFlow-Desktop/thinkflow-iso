@@ -282,6 +282,30 @@ class FlowMintMenuApplet extends Applet.TextIconApplet {
             }
         }
         this._allApps.sort((a, b) => a.get_name().localeCompare(b.get_name()));
+
+        // FlowSuite: dedicated folder for all core FlowMint suite applications
+        const suiteDesktopIds = [
+            "flowmint-files.desktop",
+            "flowmint-settings.desktop",
+            "flowmint-store.desktop",
+            "flowmint-update.desktop",
+            "flowmint-drivers.desktop",
+            "flowmint-taskmanager.desktop",
+            "flowmint-android-window.desktop",
+        ];
+        this._flowSuiteApps = [];
+        for (const id of suiteDesktopIds) {
+            const app = appsys.lookup_app(id) || this._allApps.find((a) => a.get_id() === id);
+            if (app) {
+                this._flowSuiteApps.push(app);
+                if (!seenIds.has(app.get_id())) {
+                    seenIds.add(app.get_id());
+                    this._allApps.push(app);
+                }
+            }
+        }
+        this._categories = this._categories.filter((c) => c.id !== "FlowSuite" && c.name !== "FlowSuite");
+
         this._populateSidebarFavorites();
         this._populateCategories();
         this._renderCategory("__all__");
@@ -319,6 +343,11 @@ class FlowMintMenuApplet extends Applet.TextIconApplet {
         this._catButtons = {};
 
         this._addCategoryButton("__all__", "All Applications", new St.Icon({ icon_name: "view-app-grid-symbolic", icon_size: 16 }));
+        const logoFile = Gio.File.new_for_path(`${GLib.get_home_dir()}/.local/share/icons/FlowMint/scalable/apps/distributor-logo.svg`);
+        const suiteIcon = logoFile.query_exists(null)
+            ? new St.Icon({ gicon: new Gio.FileIcon({ file: logoFile }), icon_size: 16 })
+            : new St.Icon({ icon_name: "applications-system-symbolic", icon_size: 16 });
+        this._addCategoryButton("__flowsuite__", "FlowSuite", suiteIcon);
         for (const cat of this._categories) {
             const icon = cat.icon
                 ? new St.Icon({ gicon: cat.icon, icon_size: 16 })
@@ -364,7 +393,9 @@ class FlowMintMenuApplet extends Applet.TextIconApplet {
             return;
         }
         let list = this._allApps;
-        if (id === "__favorites__") {
+        if (id === "__flowsuite__") {
+            list = this._flowSuiteApps || [];
+        } else if (id === "__favorites__") {
             list = AppFavorites.getAppFavorites().getFavorites();
         } else if (id !== "__all__") {
             const found = this._categories.find((c) => c.id === id);
