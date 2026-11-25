@@ -691,7 +691,7 @@ def run_gui() -> int:
             box.set_spacing(8)
             box.add(Gtk.Label(label="Masukkan perintah aplikasi yang ingin dijalankan:", xalign=0))
             entry = Gtk.Entry()
-            entry.set_placeholder_text("contoh: nemo, gnome-terminal, firefox")
+            entry.set_placeholder_text("contoh: flowmint-files, gnome-terminal, firefox")
             entry.set_activates_default(True)
             dlg.set_default_response(Gtk.ResponseType.OK)
             box.add(entry)

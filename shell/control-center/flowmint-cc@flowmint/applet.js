@@ -129,11 +129,12 @@ class FlowMintControlCenter extends Applet.IconApplet {
         root.add(wsCard);
 
         // Footer shortcuts
+        const settingsBin = GLib.get_home_dir() + "/.local/bin/flowmint-settings";
         const footerRow = new St.BoxLayout({ style_class: "fm-cc-grid-row", vertical: false });
         const netBtn = new St.Button({ style_class: "fm-cc-footer-btn", reactive: true, can_focus: true, track_hover: true, label: "Jaringan" });
-        netBtn.connect("clicked", () => { this.menu.close(); Util.spawn(["cinnamon-settings", "network"]); });
+        netBtn.connect("clicked", () => { this.menu.close(); Util.spawn([settingsBin, "network"]); });
         const setBtn = new St.Button({ style_class: "fm-cc-footer-btn", reactive: true, can_focus: true, track_hover: true, label: "Pengaturan" });
-        setBtn.connect("clicked", () => { this.menu.close(); Util.spawn(["cinnamon-settings"]); });
+        setBtn.connect("clicked", () => { this.menu.close(); Util.spawn([settingsBin]); });
         footerRow.add(netBtn, { expand: true });
         footerRow.add(setBtn, { expand: true });
         root.add(footerRow);
