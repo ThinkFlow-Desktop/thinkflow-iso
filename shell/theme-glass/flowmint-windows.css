@@ -1,0 +1,43 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* FlowMint: 4-corner rounded windows when unmaximized (GTK3 / GTK4 / Muffin WM) */
+
+decoration {
+    border-radius: 12px;
+}
+
+window:not(.maximized):not(.tiled):not(.fullscreen),
+window.background:not(.maximized):not(.tiled):not(.fullscreen),
+window.csd:not(.maximized):not(.tiled):not(.fullscreen),
+window.ssd:not(.maximized):not(.tiled):not(.fullscreen) {
+    border-radius: 12px;
+}
+
+window:not(.maximized):not(.tiled):not(.fullscreen) > headerbar.titlebar,
+window:not(.maximized):not(.tiled):not(.fullscreen) .titlebar:not(headerbar) {
+    border-radius: 12px 12px 0 0;
+}
+
+/* Keep bottom corners cleanly clipped on GTK3 apps (e.g. Nemo statusbar) */
+window:not(.maximized):not(.tiled):not(.fullscreen) statusbar,
+window:not(.maximized):not(.tiled):not(.fullscreen) .nemo-window .primary-toolbar,
+window:not(.maximized):not(.tiled):not(.fullscreen) actionbar > revealer > box {
+    border-bottom-left-radius: 12px;
+    border-bottom-right-radius: 12px;
+}
+
+/* Flat square corners when maximized, tiled, or fullscreen */
+.maximized decoration,
+.tiled decoration,
+.tiled-top decoration,
+.tiled-bottom decoration,
+.tiled-left decoration,
+.tiled-right decoration,
+.fullscreen decoration,
+window.maximized,
+window.tiled,
+window.fullscreen,
+window.maximized .titlebar,
+window.tiled .titlebar,
+window.fullscreen .titlebar {
+    border-radius: 0px;
+}
