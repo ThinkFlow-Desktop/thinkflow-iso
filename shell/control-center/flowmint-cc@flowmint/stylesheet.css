@@ -306,3 +306,77 @@
     color: #ffffff;
     font-weight: bold;
 }
+
+/* FlowMint Light Theme Support */
+.fm-cc-root.fm-light {
+    background-color: rgba(248, 248, 252, 0.96);
+    border: 1px solid rgba(20, 20, 28, 0.14);
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.18);
+    color: #18181f;
+}
+
+.fm-cc-root.fm-light .fm-cc-bat-pill,
+.fm-cc-root.fm-light .fm-cc-circle-btn,
+.fm-cc-root.fm-light .fm-cc-pill,
+.fm-cc-root.fm-light .fm-cc-ws-btn,
+.fm-cc-root.fm-light .fm-cc-drawer-link,
+.fm-cc-root.fm-light .fm-cc-drawer-footer {
+    background-color: rgba(20, 20, 28, 0.07);
+    border-color: rgba(20, 20, 28, 0.10);
+    color: #18181f;
+}
+
+.fm-cc-root.fm-light .fm-cc-bat-pill:hover,
+.fm-cc-root.fm-light .fm-cc-circle-btn:hover,
+.fm-cc-root.fm-light .fm-cc-pill:hover,
+.fm-cc-root.fm-light .fm-cc-ws-btn:hover,
+.fm-cc-root.fm-light .fm-cc-drawer-item:hover,
+.fm-cc-root.fm-light .fm-cc-drawer-footer:hover {
+    background-color: rgba(20, 20, 28, 0.13);
+}
+
+.fm-cc-root.fm-light .fm-cc-sliders,
+.fm-cc-root.fm-light .fm-cc-drawer {
+    background-color: rgba(20, 20, 28, 0.045);
+    border-color: rgba(20, 20, 28, 0.09);
+}
+
+.fm-cc-root.fm-light .fm-cc-slider-icon-btn,
+.fm-cc-root.fm-light .fm-cc-slider-pct,
+.fm-cc-root.fm-light .fm-cc-drawer-title,
+.fm-cc-root.fm-light .fm-cc-drawer-item,
+.fm-cc-root.fm-light .fm-cc-ws-label {
+    color: #18181f;
+}
+
+.fm-cc-root.fm-light .fm-cc-slider {
+    -slider-background-color: rgba(20, 20, 28, 0.16);
+    color: #18181f;
+}
+
+.fm-cc-root.fm-light .fm-cc-pill-sub,
+.fm-cc-root.fm-light .fm-cc-drawer-empty,
+.fm-cc-root.fm-light .fm-cc-drawer-item-meta,
+.fm-cc-root.fm-light .fm-cc-lock-icon {
+    color: rgba(24, 24, 31, 0.65);
+}
+
+.fm-cc-root.fm-light .fm-cc-split-arrow {
+    border-left-color: rgba(20, 20, 28, 0.14);
+}
+
+.fm-cc-root.fm-light .fm-cc-pill-active,
+.fm-cc-root.fm-light .fm-cc-ws-active,
+.fm-cc-root.fm-light .fm-cc-circle-power:hover {
+    background-color: #e2231a;
+    border-color: rgba(226, 35, 26, 0.85);
+    color: #ffffff;
+}
+
+.fm-cc-root.fm-light .fm-cc-pill-active .fm-cc-pill-sub {
+    color: rgba(255, 255, 255, 0.86);
+}
+
+.fm-cc-root.fm-light .fm-cc-ws-bar {
+    border-top-color: rgba(20, 20, 28, 0.10);
+}

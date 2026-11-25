@@ -139,6 +139,7 @@ class FlowMintControlCenter extends Applet.IconApplet {
         this.menu.addMenuItem(section);
 
         const root = new St.BoxLayout({ style_class: "fm-cc-root", vertical: true });
+        this._root = root;
         root.set_width(360);
         section.actor.add_actor(root);
 
@@ -733,6 +734,10 @@ class FlowMintControlCenter extends Applet.IconApplet {
             const isDark = themeName !== "FlowMint-Light";
             this._themeTile.titleLbl.set_text(isDark ? "Mode Gelap" : "Mode Terang");
             this._setPillActive(this._themeTile, isDark, isDark ? "FlowMint Dark" : "FlowMint Light");
+            if (this._root) {
+                if (isDark) this._root.remove_style_class_name("fm-light");
+                else this._root.add_style_class_name("fm-light");
+            }
         }
         if (this._cinnamonSettings) {
             const exts = this._cinnamonSettings.get_strv("enabled-extensions");

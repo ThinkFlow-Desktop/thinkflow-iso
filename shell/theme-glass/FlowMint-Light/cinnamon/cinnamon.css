@@ -235,9 +235,63 @@ stage {
 
 /* Tooltips */
 #Tooltip {
-    background-color: rgba(24, 24, 30, 0.92);
-    border: 1px solid rgba(209, 26, 42, 0.55);
+    background-color: rgba(250, 250, 254, 0.96);
+    border: 1px solid rgba(226, 35, 26, 0.45);
     border-radius: 7px;
-    color: #ffffff;
+    color: #16161a;
     padding: 4px 8px;
+}
+
+/* Unified FlowMint Light styling for desktop applets */
+.calendar {
+    padding: 4px 8px;
+    spacing-rows: 2px;
+    spacing-columns: 2px;
+}
+
+.calendar-month-label {
+    font-weight: bold;
+    color: #16161a;
+    padding: 4px 0;
+}
+
+.calendar-day-base {
+    border-radius: 8px;
+    padding: 4px 6px;
+    color: #24242c;
+}
+
+.calendar-day-base:hover {
+    background-color: rgba(20, 20, 28, 0.08);
+}
+
+.calendar-today,
+.calendar-today:selected {
+    background-color: #e2231a;
+    color: #ffffff;
+    font-weight: bold;
+}
+
+.datemenu-date-label {
+    font-size: 11pt;
+    font-weight: bold;
+    color: #16161a;
+    padding-bottom: 6px;
+}
+
+.popup-slider-menu-item,
+.slider {
+    height: 16px;
+    -slider-height: 4px;
+    -slider-background-color: rgba(20, 20, 28, 0.16);
+    -slider-active-background-color: #e2231a;
+    -slider-border-width: 0px;
+    -slider-handle-radius: 6px;
+    color: #16161a;
+}
+
+.applet-label {
+    font-weight: bold;
+    font-size: 8.6pt;
+    padding: 0 2px;
 }

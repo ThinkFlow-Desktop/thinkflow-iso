@@ -108,6 +108,17 @@ class FlowMintMenuApplet extends Applet.TextIconApplet {
         this.menu.addMenuItem(section);
 
         const root = new St.BoxLayout({ style_class: "fm-menu-root", vertical: false });
+        this._root = root;
+        this._themeSettings = new Gio.Settings({ schema_id: "org.cinnamon.theme" });
+        const syncTheme = () => {
+            if (this._themeSettings.get_string("name") === "FlowMint-Light") {
+                this._root.add_style_class_name("fm-light");
+            } else {
+                this._root.remove_style_class_name("fm-light");
+            }
+        };
+        syncTheme();
+        this._themeSettings.connect("changed::name", syncTheme);
         section.actor.add_actor(root);
 
         // 1. Left Sidebar
