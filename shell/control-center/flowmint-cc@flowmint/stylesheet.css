@@ -19,7 +19,7 @@
 }
 
 .fm-cc-root {
-    width: 356px;
+    width: 376px;
     margin: 6px;
     padding: 14px;
     spacing: 10px;
@@ -104,7 +104,7 @@
 }
 
 .fm-cc-slider {
-    min-width: 196px;
+    min-width: 210px;
     height: 20px;
     -slider-height: 5px;
     -slider-background-color: rgba(255, 255, 255, 0.18);
@@ -124,13 +124,13 @@
     color: rgba(244, 244, 247, 0.85);
 }
 
-/* Symmetric 2x3 Quick Toggle Pills (exact same width & height for split and regular) */
+/* Symmetric 2x3 Quick Toggle Pills (content-box math: 142+24+2 = 168px; split: 166+0+2 = 168px) */
 .fm-cc-grid-row {
-    spacing: 8px;
+    spacing: 10px;
 }
 
 .fm-cc-pill {
-    width: 160px;
+    width: 142px;
     height: 50px;
     border-radius: 22px;
     padding: 0px 12px;
@@ -144,7 +144,7 @@
 }
 
 .fm-cc-split-pill {
-    width: 160px;
+    width: 166px;
     height: 50px;
     padding: 0px;
 }
@@ -158,9 +158,9 @@
 }
 
 .fm-cc-split-arrow {
-    width: 30px;
+    width: 28px;
     height: 50px;
-    padding: 0px 6px;
+    padding: 0px 4px;
     border-radius: 0px 22px 22px 0px;
     border-left: 1px solid rgba(255, 255, 255, 0.14);
     background-color: transparent;

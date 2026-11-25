@@ -293,7 +293,7 @@ class FlowMintControlCenter extends Applet.IconApplet {
 
         // 4. Compact Workspace Strip
         const wsBar = new St.BoxLayout({ style_class: "fm-cc-ws-bar", vertical: false });
-        wsBar.add(new St.Label({ text: "Desktop", style_class: "fm-cc-ws-label", y_align: Clutter.ActorAlign.CENTER }));
+        wsBar.add(new St.Icon({ icon_name: "view-grid-symbolic", icon_size: 14, style_class: "fm-cc-ws-label" }), { y_align: St.Align.MIDDLE });
         this._wsRow = new St.BoxLayout({ style_class: "fm-cc-ws-row", vertical: false });
         wsBar.add(this._wsRow, { expand: true, x_fill: true });
         root.add(wsBar);
