@@ -6,6 +6,8 @@ from collections import deque
 import os
 import pathlib
 import platform
+import re
+import shlex
 import signal
 import subprocess
 import sys
@@ -129,6 +131,70 @@ def list_processes() -> list[tuple[int, str, float, float, str, str, str]]:
         except ValueError:
             continue
     return rows
+
+
+def read_process_cpu_seconds(pid: int) -> float | None:
+    """Read cumulative user+system CPU time for one process from procfs."""
+    try:
+        fields = pathlib.Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").rsplit(")", 1)[1].split()
+        ticks = int(fields[11]) + int(fields[12])
+        return ticks / os.sysconf("SC_CLK_TCK")
+    except (OSError, IndexError, ValueError):
+        return None
+
+
+def track_cpu_usage(history: dict, pid: int, name: str, cpu_seconds: float) -> float:
+    key = (pid, name)
+    previous, total = history.get(key, (cpu_seconds, 0.0))
+    total += max(0.0, cpu_seconds - previous)
+    history[key] = (cpu_seconds, total)
+    return total
+
+
+def aggregate_user_processes(rows: list[tuple[int, str, float, float, str, str, str]]) -> list[dict[str, object]]:
+    users: dict[str, dict[str, object]] = {}
+    for _pid, _name, cpu, memory, _state, user, _command in rows:
+        item = users.setdefault(user, {"user": user, "processes": 0, "cpu": 0.0, "memory": 0.0})
+        item["processes"] = int(item["processes"]) + 1
+        item["cpu"] = float(item["cpu"]) + cpu
+        item["memory"] = float(item["memory"]) + memory
+    return sorted(users.values(), key=lambda item: str(item["user"]).lower())
+
+
+def parse_user_services(output: str) -> list[tuple[str, str, str, str]]:
+    services = []
+    for line in output.splitlines():
+        parts = line.split(None, 4)
+        if len(parts) >= 4 and parts[0].endswith(".service"):
+            services.append((parts[0], parts[2], parts[3], parts[4] if len(parts) > 4 else ""))
+    return services
+
+
+def list_user_services() -> list[tuple[str, str, str, str]]:
+    result = subprocess.run(
+        ["systemctl", "--user", "list-units", "--type=service", "--all", "--no-legend", "--no-pager", "--plain"],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=5,
+    )
+    if result.returncode:
+        raise RuntimeError(result.stderr.strip() or "Tidak dapat membaca layanan pengguna.")
+    return parse_user_services(result.stdout)
+
+
+def control_user_service(unit: str, action: str) -> None:
+    if action not in {"start", "stop", "restart"} or not unit.endswith(".service") or "/" in unit or unit.startswith("-"):
+        raise ValueError("Aksi atau nama layanan tidak valid.")
+    result = subprocess.run(
+        ["systemctl", "--user", action, unit],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=10,
+    )
+    if result.returncode:
+        raise RuntimeError(result.stderr.strip() or f"Gagal menjalankan {action} pada {unit}.")
 
 
 def list_startup_apps() -> list[dict[str, object]]:
@@ -314,7 +380,7 @@ def run_gui() -> int:
     class Win11TaskManager(Gtk.Window):
         def __init__(self):
             super().__init__(title="Task Manager")
-            self.set_default_size(940, 560)
+            self.set_default_size(1060, 680)
             self.set_position(Gtk.WindowPosition.CENTER)
             self.set_icon_name("utilities-system-monitor")
 
@@ -328,28 +394,29 @@ def run_gui() -> int:
             self._hist_ram = deque([0.0] * 60, maxlen=60)
             self._hist_disk = deque([0.0] * 60, maxlen=60)
             self._hist_net = deque([0.0] * 60, maxlen=60)
+            self._session_cpu: dict[tuple[int, str], tuple[float, float]] = {}
             self._active_perf = "cpu"
             self._filter_text = ""
 
             # HeaderBar (Windows 11 top bar with centered search + Run New Task + End Task)
             hb = Gtk.HeaderBar()
             hb.set_show_close_button(True)
-            hb.set_title("FlowMint Task Manager")
+            hb.set_title("Task Manager")
 
             self._search = Gtk.SearchEntry()
-            self._search.set_placeholder_text("Cari nama proses atau PID...")
+            self._search.set_placeholder_text("Cari proses atau PID...")
             self._search.set_size_request(290, -1)
             self._search.connect("search-changed", self._on_search_changed)
             hb.set_custom_title(self._search)
 
-            run_btn = Gtk.Button(label="Tugas Baru")
+            run_btn = Gtk.Button(label="Jalankan tugas baru")
             run_btn.connect("clicked", self._on_run_new_task)
             hb.pack_end(run_btn)
 
-            end_btn = Gtk.Button(label="Akhiri Tugas")
-            end_btn.get_style_context().add_class("destructive-action")
-            end_btn.connect("clicked", self._on_end_process)
-            hb.pack_end(end_btn)
+            self._end_btn = Gtk.Button(label="Akhiri tugas")
+            self._end_btn.get_style_context().add_class("destructive-action")
+            self._end_btn.connect("clicked", self._on_end_process)
+            hb.pack_end(self._end_btn)
 
             self.set_titlebar(hb)
 
@@ -368,11 +435,16 @@ def run_gui() -> int:
             for page_id, icon_name, label in [
                 ("processes", "view-list-symbolic", "Proses"),
                 ("performance", "utilities-system-monitor-symbolic", "Performa"),
-                ("startup", "system-run-symbolic", "Aplikasi Startup"),
+                ("history", "view-paged-symbolic", "Riwayat aplikasi"),
+                ("startup", "system-run-symbolic", "Aplikasi startup"),
+                ("users", "system-users-symbolic", "Pengguna"),
                 ("details", "text-x-generic-symbolic", "Detail"),
+                ("services", "emblem-system-symbolic", "Layanan"),
+                ("settings", "preferences-system-symbolic", "Pengaturan"),
             ]:
                 btn = Gtk.Button()
                 btn.get_style_context().add_class("tm-nav-btn")
+                btn.set_tooltip_text(label)
                 row = Gtk.Box(spacing=10)
                 row.pack_start(Gtk.Image.new_from_icon_name(icon_name, Gtk.IconSize.MENU), False, False, 0)
                 row.pack_start(Gtk.Label(label=label, xalign=0), True, True, 0)
@@ -387,21 +459,28 @@ def run_gui() -> int:
 
             self._stack.add_named(self._build_processes_page(), "processes")
             self._stack.add_named(self._build_performance_page(), "performance")
+            self._stack.add_named(self._build_history_page(), "history")
             self._stack.add_named(self._build_startup_page(), "startup")
+            self._stack.add_named(self._build_users_page(), "users")
             self._stack.add_named(self._build_details_page(), "details")
+            self._stack.add_named(self._build_services_page(), "services")
+            self._stack.add_named(self._build_settings_page(), "settings")
 
             self._switch_page("processes")
             self._tick()
-            GLib.timeout_add(1500, self._tick)
+            self._timer_id = GLib.timeout_add(2000, self._tick)
 
         def _switch_page(self, page_id: str):
             self._stack.set_visible_child_name(page_id)
+            self._end_btn.set_sensitive(page_id in {"processes", "history", "details"})
             for pid, btn in self._nav_buttons.items():
                 ctx = btn.get_style_context()
                 if pid == page_id:
                     ctx.add_class("tm-nav-active")
                 else:
                     ctx.remove_class("tm-nav-active")
+            if page_id == "services":
+                self._refresh_services()
 
         def _build_processes_page(self) -> Gtk.Box:
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
@@ -564,6 +643,162 @@ def run_gui() -> int:
                 ])
             return box
 
+        def _build_history_page(self) -> Gtk.Box:
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            box.set_border_width(12)
+            toolbar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            toolbar.pack_start(Gtk.Label(label="Penggunaan CPU sejak Task Manager dibuka", xalign=0), True, True, 0)
+            reset = Gtk.Button(label="Reset riwayat")
+            reset.connect("clicked", self._on_reset_history)
+            toolbar.pack_end(reset, False, False, 0)
+            box.pack_start(toolbar, False, False, 0)
+            self._history_store = Gtk.ListStore(int, str, str, float, float)
+            view = Gtk.TreeView(model=self._history_store)
+            for title, idx, width in [
+                ("Nama", 1, 220),
+                ("PID", 0, 80),
+                ("Waktu CPU (sesi)", 2, 150),
+                ("CPU (%)", 3, 100),
+                ("Memori (MiB)", 4, 130),
+            ]:
+                col = Gtk.TreeViewColumn(title, Gtk.CellRendererText(), text=idx)
+                col.set_sort_column_id(idx)
+                col.set_min_width(width)
+                col.set_resizable(True)
+                view.append_column(col)
+            self._history_view = view
+            scroll = Gtk.ScrolledWindow()
+            scroll.add(view)
+            box.pack_start(scroll, True, True, 0)
+            box.pack_start(Gtk.Label(label="Riwayat hanya tersimpan di memori dan hilang saat aplikasi ditutup.", xalign=0), False, False, 0)
+            return box
+
+        def _build_users_page(self) -> Gtk.Box:
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+            self._users_store = Gtk.ListStore(str, int, float, float)
+            view = Gtk.TreeView(model=self._users_store)
+            for title, idx, width in [
+                ("Pengguna", 0, 180),
+                ("Proses", 1, 100),
+                ("CPU (%)", 2, 100),
+                ("Memori (MiB)", 3, 130),
+            ]:
+                col = Gtk.TreeViewColumn(title, Gtk.CellRendererText(), text=idx)
+                col.set_sort_column_id(idx)
+                col.set_min_width(width)
+                col.set_resizable(True)
+                view.append_column(col)
+            scroll = Gtk.ScrolledWindow()
+            scroll.add(view)
+            box.pack_start(scroll, True, True, 0)
+            return box
+
+        def _build_services_page(self) -> Gtk.Box:
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            box.set_border_width(12)
+            self._service_store = Gtk.ListStore(str, str, str, str)
+            view = Gtk.TreeView(model=self._service_store)
+            for title, idx, width in [
+                ("Layanan pengguna", 0, 250),
+                ("Aktif", 1, 90),
+                ("Status", 2, 100),
+                ("Keterangan", 3, 350),
+            ]:
+                col = Gtk.TreeViewColumn(title, Gtk.CellRendererText(), text=idx)
+                col.set_sort_column_id(idx)
+                col.set_min_width(width)
+                col.set_resizable(True)
+                view.append_column(col)
+            self._service_view = view
+            scroll = Gtk.ScrolledWindow()
+            scroll.add(view)
+            box.pack_start(scroll, True, True, 0)
+
+            actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            for label, action in [("Mulai", "start"), ("Hentikan", "stop"), ("Mulai ulang", "restart")]:
+                button = Gtk.Button(label=label)
+                button.connect("clicked", self._on_service_action, action)
+                actions.pack_start(button, False, False, 0)
+            self._service_status = Gtk.Label(xalign=0)
+            actions.pack_start(self._service_status, True, True, 8)
+            box.pack_start(actions, False, False, 0)
+            box.pack_start(Gtk.Label(label="Hanya layanan systemd milik pengguna yang dapat dikelola di sini.", xalign=0), False, False, 0)
+            return box
+
+        def _build_settings_page(self) -> Gtk.Box:
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+            box.set_border_width(20)
+            box.pack_start(Gtk.Label(label="Pengaturan Task Manager", xalign=0), False, False, 0)
+
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+            row.pack_start(Gtk.Label(label="Kecepatan pembaruan real-time", xalign=0), True, True, 0)
+            self._refresh_rate = Gtk.ComboBoxText()
+            for value, label in [
+                ("1000", "Tinggi (1 detik)"),
+                ("2000", "Normal (2 detik)"),
+                ("5000", "Rendah (5 detik)"),
+                ("0", "Dijeda"),
+            ]:
+                self._refresh_rate.append(value, label)
+            self._refresh_rate.set_active_id("2000")
+            self._refresh_rate.connect("changed", self._on_refresh_rate_changed)
+            row.pack_start(self._refresh_rate, False, False, 0)
+            box.pack_start(row, False, False, 0)
+
+            keep_above = Gtk.CheckButton(label="Selalu di atas")
+            keep_above.connect("toggled", lambda button: self.set_keep_above(button.get_active()))
+            box.pack_start(keep_above, False, False, 0)
+            box.pack_start(Gtk.Label(label="FlowMint Task Manager · GTK3 · data proses lokal, tanpa telemetry.", xalign=0), False, False, 0)
+            return box
+
+        def _refresh_services(self):
+            try:
+                services = list_user_services()
+            except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
+                self._service_status.set_text(f"Gagal memuat layanan: {exc}")
+                return
+            self._service_store.clear()
+            for unit, active, sub, description in services:
+                self._service_store.append([unit, active, sub, description])
+            self._service_status.set_text(f"{len(services)} layanan pengguna")
+
+        def _on_service_action(self, _button, action: str):
+            model, tree_iter = self._service_view.get_selection().get_selected()
+            if tree_iter is None:
+                self._service_status.set_text("Pilih layanan terlebih dahulu.")
+                return
+            unit = str(model[tree_iter][0])
+            action_label = {"start": "Mulai", "stop": "Hentikan", "restart": "Mulai ulang"}[action]
+            dialog = Gtk.MessageDialog(
+                transient_for=self,
+                flags=0,
+                message_type=Gtk.MessageType.WARNING,
+                buttons=Gtk.ButtonsType.YES_NO,
+                text=f"{action_label} layanan pengguna {unit}?",
+            )
+            response = dialog.run()
+            dialog.destroy()
+            if response != Gtk.ResponseType.YES:
+                return
+            try:
+                control_user_service(unit, action)
+            except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
+                self._service_status.set_text(f"Gagal: {exc}")
+                return
+            self._refresh_services()
+
+        def _on_reset_history(self, _button):
+            self._session_cpu.clear()
+            self._refresh_history([])
+
+        def _on_refresh_rate_changed(self, combo):
+            if self._timer_id:
+                GLib.source_remove(self._timer_id)
+            interval = int(combo.get_active_id() or "2000")
+            self._timer_id = GLib.timeout_add(interval, self._tick) if interval else 0
+            if interval:
+                self._tick()
+
         def _on_startup_toggled(self, _widget, path):
             row = self._startup_store[path]
             new_state = not row[0]
@@ -581,6 +816,27 @@ def run_gui() -> int:
                 self._filter_text in str(model[tree_iter][0])
                 or self._filter_text in str(model[tree_iter][1]).lower()
             )
+
+        def _refresh_history(self, rows):
+            entries = []
+            for pid, name, cpu, memory, _state, _user, _command in rows:
+                if self._filter_text and self._filter_text not in name.lower() and self._filter_text not in str(pid):
+                    continue
+                cpu_seconds = read_process_cpu_seconds(pid)
+                if cpu_seconds is None:
+                    continue
+                total = track_cpu_usage(self._session_cpu, pid, name, cpu_seconds)
+                entries.append((pid, name, total, cpu, memory))
+            self._history_store.clear()
+            for pid, name, total, cpu, memory in sorted(entries, key=lambda item: item[2], reverse=True):
+                self._history_store.append([pid, name, f"{total:.1f} s", cpu, memory])
+
+        def _refresh_users(self, rows):
+            self._users_store.clear()
+            for item in aggregate_user_processes(rows):
+                self._users_store.append([
+                    item["user"], item["processes"], item["cpu"], item["memory"]
+                ])
 
         def _tick(self):
             now = time.monotonic()
@@ -619,6 +875,8 @@ def run_gui() -> int:
             rows = list_processes()
             self._last_proc_count = len(rows)
             self._last_cpu_pct = cpu_pct
+            self._refresh_history(rows)
+            self._refresh_users(rows)
 
             sel = self._proc_view.get_selection()
             selected_pid = None
@@ -699,11 +957,31 @@ def run_gui() -> int:
             if dlg.run() == Gtk.ResponseType.OK:
                 cmd = entry.get_text().strip()
                 if cmd:
-                    subprocess.Popen(cmd, shell=True)
+                    try:
+                        args = shlex.split(cmd)
+                        if args:
+                            subprocess.Popen(args, start_new_session=True)
+                    except (OSError, ValueError) as exc:
+                        error = Gtk.MessageDialog(
+                            transient_for=self,
+                            flags=0,
+                            message_type=Gtk.MessageType.ERROR,
+                            buttons=Gtk.ButtonsType.OK,
+                            text=f"Tugas tidak dapat dijalankan: {exc}",
+                        )
+                        error.run()
+                        error.destroy()
             dlg.destroy()
 
         def _on_end_process(self, _btn):
-            view = self._detail_view if self._stack.get_visible_child_name() == "details" else self._proc_view
+            page_id = self._stack.get_visible_child_name()
+            view = {
+                "processes": self._proc_view,
+                "history": self._history_view,
+                "details": self._detail_view,
+            }.get(page_id)
+            if view is None:
+                return
             model, tree_iter = view.get_selection().get_selected()
             if tree_iter is None:
                 return

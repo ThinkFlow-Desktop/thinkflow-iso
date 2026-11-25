@@ -3,6 +3,7 @@
 """Basic verification tests for FlowMint Phase 3 (F6 Task Manager, F7 Settings, F8 Files)."""
 
 import importlib.util
+import os
 import pathlib
 import subprocess
 import tempfile
@@ -36,6 +37,32 @@ class TestPhase3(unittest.TestCase):
         self.assertIn(":", tm.read_uptime_text())
         self.assertIsInstance(tm.read_disk_sectors(), tuple)
         self.assertIsInstance(tm.read_net_bytes(), tuple)
+        self.assertIsNotNone(tm.read_process_cpu_seconds(os.getpid()))
+
+        history = {}
+        self.assertEqual(tm.track_cpu_usage(history, 41, "demo", 2.0), 0.0)
+        self.assertEqual(tm.track_cpu_usage(history, 41, "demo", 3.5), 1.5)
+        self.assertEqual(tm.track_cpu_usage(history, 41, "demo", 1.0), 1.5)
+
+        users = tm.aggregate_user_processes([
+            (41, "demo", 2.0, 10.0, "S", "alice", "demo"),
+            (42, "worker", 1.0, 20.0, "R", "alice", "worker"),
+            (43, "other", 0.5, 5.0, "S", "bob", "other"),
+        ])
+        self.assertEqual(users[0], {"user": "alice", "processes": 2, "cpu": 3.0, "memory": 30.0})
+
+        services = tm.parse_user_services(
+            "demo.service loaded active running Demo background service\n"
+            "idle.service loaded inactive dead Idle helper\n"
+        )
+        self.assertEqual(services[0], ("demo.service", "active", "running", "Demo background service"))
+        completed = subprocess.CompletedProcess([], 0, stdout="", stderr="")
+        with mock.patch.object(tm.subprocess, "run", return_value=completed) as run:
+            tm.control_user_service("demo.service", "restart")
+            self.assertEqual(run.call_args.args[0], ["systemctl", "--user", "restart", "demo.service"])
+            with self.assertRaises(ValueError):
+                tm.control_user_service("-bad.service", "start")
+            run.assert_called_once()
 
     def test_settings_backend(self):
         st = load_module("flowmint_settings", REPO_ROOT / "apps/settings/flowmint_settings.py")
@@ -264,6 +291,14 @@ class TestPhase3(unittest.TestCase):
             self.assertEqual(st.undo(), "a")
             self.assertEqual(st.redo(), "a")
             self.assertEqual(log, ["undo-b", "undo-a", "redo-a"])
+
+            # Pinned folders & drive usage helper
+            pinned = fm.get_pinned_folders({"pinned_folders": [str(sub)]})
+            self.assertEqual(len(pinned), 1)
+            self.assertEqual(pinned[0][2], sub)
+            tot, used, free, frac = fm.get_drive_usage(root)
+            self.assertGreater(tot, 0)
+            self.assertTrue(0.0 <= frac <= 1.0)
 
             retry = fm.UndoStack()
             fail = {"undo": True, "redo": True}

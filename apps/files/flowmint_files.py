@@ -127,7 +127,47 @@ DEFAULT_CONFIG = {
     "folder_color": "Emas Windows 11",
     "view_preset": 2,
     "show_details_pane": True,
+    "pinned_folders": None,
 }
+
+
+def default_pinned_paths(home: pathlib.Path | None = None) -> list[str]:
+    base = home or pathlib.Path.home()
+    return [str(base / name) for name in ("Desktop", "Downloads", "Documents", "Pictures", "Music", "Videos")]
+
+
+def get_pinned_folders(cfg: dict[str, object], home: pathlib.Path | None = None) -> list[tuple[str, str, pathlib.Path]]:
+    raw = cfg.get("pinned_folders")
+    paths_str = list(raw) if isinstance(raw, list) else default_pinned_paths(home)
+    kind_map = {
+        "Desktop": "Desktop",
+        "Downloads": "Downloads",
+        "Documents": "Documents",
+        "Pictures": "Pictures",
+        "Music": "Music",
+        "Videos": "Videos",
+    }
+    out: list[tuple[str, str, pathlib.Path]] = []
+    seen: set[str] = set()
+    for s in paths_str:
+        p = pathlib.Path(s).expanduser()
+        key = str(p)
+        if key in seen or not p.is_dir():
+            continue
+        seen.add(key)
+        kind = kind_map.get(p.name, "Documents")
+        out.append((p.name or "/", kind, p))
+    return out
+
+
+def get_drive_usage(path: pathlib.Path) -> tuple[int, int, int, float]:
+    """Return (total_bytes, used_bytes, free_bytes, used_fraction) for a mounted path."""
+    try:
+        u = shutil.disk_usage(path)
+        frac = (u.used / u.total) if u.total > 0 else 0.0
+        return u.total, u.used, u.free, max(0.0, min(1.0, frac))
+    except OSError:
+        return 0, 0, 0, 0.0
 
 
 def config_path() -> pathlib.Path:
@@ -1034,26 +1074,67 @@ def run_gui(start_dir: str | None = None) -> int:
         background-color: rgba(255, 255, 255, 0.04);
     }
     .w11-top-tabbar {
-        padding: 6px 8px 0px 8px;
-        background-color: rgba(0, 0, 0, 0.18);
+        padding: 3px 8px 0px 8px;
+        background-color: rgba(0, 0, 0, 0.20);
+    }
+    .w11-top-tabbar button {
+        min-height: 20px;
+        min-width: 18px;
+        padding: 1px 4px;
+        font-size: 8.8pt;
     }
     .w11-tab-pill {
-        padding: 5px 10px;
-        border-radius: 8px 8px 0px 0px;
+        padding: 1px 6px;
+        border-radius: 7px 7px 0px 0px;
         background-color: rgba(255, 255, 255, 0.04);
         border: 1px solid rgba(255, 255, 255, 0.07);
         border-bottom: none;
     }
     .w11-tab-pill-active {
-        padding: 5px 10px;
-        border-radius: 8px 8px 0px 0px;
+        padding: 1px 6px;
+        border-radius: 7px 7px 0px 0px;
         background-color: rgba(255, 255, 255, 0.13);
         border: 1px solid rgba(255, 255, 255, 0.18);
         border-top: 2px solid #E2231A;
         border-bottom: none;
     }
     .w11-home-hub {
-        padding: 16px 20px;
+        padding: 14px 18px;
+    }
+    .w11-section-btn {
+        border: none;
+        background-color: transparent;
+        background-image: none;
+        box-shadow: none;
+        padding: 3px 6px;
+        border-radius: 5px;
+    }
+    .w11-section-btn:hover {
+        background-color: rgba(255, 255, 255, 0.08);
+    }
+    .w11-pin-btn {
+        min-width: 22px;
+        min-height: 22px;
+        padding: 2px;
+        border-radius: 5px;
+        opacity: 0.55;
+    }
+    .w11-pin-btn:hover {
+        opacity: 1.0;
+        background-color: rgba(226, 35, 26, 0.25);
+    }
+    .w11-drive-bar trough {
+        min-height: 8px;
+        border-radius: 4px;
+        background-color: rgba(255, 255, 255, 0.14);
+    }
+    .w11-drive-bar progress {
+        min-height: 8px;
+        border-radius: 4px;
+        background-color: #26A0DA;
+    }
+    .w11-drive-bar-warn progress {
+        background-color: #E2231A;
     }
     .w11-qa-card {
         border-radius: 8px;
@@ -1158,11 +1239,11 @@ def run_gui(start_dir: str | None = None) -> int:
             self.filter_text = ""
             self._load_gen = 0
             self._monitor = None
-            self._Debounce_id = 0
             self._debounce_id = 0
             self._search_cancel: threading.Event | None = None
             self.in_recursive_search = False
-            self.is_home_hub = False
+            self.special_view: str | None = None  # None | "home" | "this_pc"
+            self._section_states = {"qa": True, "fav": True, "rec": True, "pc_drives": True, "pc_folders": True}
 
             self.store = Gtk.ListStore(
                 GdkPixbuf.Pixbuf, str, str, str, str, str, bool, int, GdkPixbuf.Pixbuf
@@ -1217,15 +1298,31 @@ def run_gui(start_dir: str | None = None) -> int:
             self.stack.add_named(sc_grid, "grid")
 
             # Windows 11 Home Hub View (Quick Access + Favorites + Recent)
-            self.home_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+            self.home_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
             self.home_box.get_style_context().add_class("w11-home-hub")
             sc_home = Gtk.ScrolledWindow()
             sc_home.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
             sc_home.add(self.home_box)
             self.stack.add_named(sc_home, "home")
 
+            # Windows 11 This PC View (Drives with Capacity Bars + Folders)
+            self.this_pc_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+            self.this_pc_box.get_style_context().add_class("w11-home-hub")
+            sc_pc = Gtk.ScrolledWindow()
+            sc_pc.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+            sc_pc.add(self.this_pc_box)
+            self.stack.add_named(sc_pc, "this_pc")
+
             self.widget = self.stack
             self.tab_label = Gtk.Label(label=_location_name(self.current) or "/")
+
+        @property
+        def is_home_hub(self) -> bool:
+            return self.special_view == "home"
+
+        @property
+        def is_this_pc(self) -> bool:
+            return self.special_view == "this_pc"
 
         def _wire_dnd(self, widget):
             actions = Gdk.DragAction.COPY | Gdk.DragAction.MOVE
@@ -1315,13 +1412,45 @@ def run_gui(start_dir: str | None = None) -> int:
                 self._search_cancel = None
             self.in_recursive_search = False
 
+        def _make_collapsible_section(self, key: str, title: str, content: Gtk.Widget) -> Gtk.Box:
+            wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            is_open = self._section_states.get(key, True)
+            rev = Gtk.Revealer()
+            rev.set_transition_type(Gtk.RevealerTransitionType.SLIDE_DOWN)
+            rev.set_transition_duration(130)
+            rev.set_reveal_child(is_open)
+            rev.add(content)
+
+            hdr_btn = Gtk.Button()
+            hdr_btn.set_relief(Gtk.ReliefStyle.NONE)
+            hdr_btn.get_style_context().add_class("w11-section-btn")
+            hdr_row = Gtk.Box(spacing=6)
+            arrow_lbl = Gtk.Label(label="▾" if is_open else "▸")
+            title_lbl = Gtk.Label(xalign=0)
+            title_lbl.set_markup(f"<b>{GLib.markup_escape_text(title)}</b>")
+            hdr_row.pack_start(arrow_lbl, False, False, 0)
+            hdr_row.pack_start(title_lbl, False, False, 0)
+            hdr_row.pack_start(Gtk.Separator(), True, True, 8)
+            hdr_btn.add(hdr_row)
+
+            def on_toggle(_w):
+                nxt = not rev.get_reveal_child()
+                self._section_states[key] = nxt
+                rev.set_reveal_child(nxt)
+                arrow_lbl.set_text("▾" if nxt else "▸")
+
+            hdr_btn.connect("clicked", on_toggle)
+            wrap.pack_start(hdr_btn, False, False, 0)
+            wrap.pack_start(rev, False, False, 0)
+            return wrap
+
         def navigate_home_hub(self, push_history: bool = True):
             self.cancel_search()
             self.stop_monitor()
-            if push_history and not self.is_home_hub:
+            if push_history and self.special_view != "home":
                 self.back_stack.append(self.current)
                 self.forward_stack.clear()
-            self.is_home_hub = True
+            self.special_view = "home"
             self.tab_label.set_text("Home")
             self._populate_home_hub()
             self.stack.set_visible_child_name("home")
@@ -1329,18 +1458,134 @@ def run_gui(start_dir: str | None = None) -> int:
                 self.win._sync_chrome_to_tab(self)
                 self.win._rebuild_top_tabbar()
 
-        def _populate_home_hub(self):
-            for ch in self.home_box.get_children():
-                self.home_box.remove(ch)
+        def navigate_this_pc(self, push_history: bool = True):
+            self.cancel_search()
+            self.stop_monitor()
+            if push_history and self.special_view != "this_pc":
+                self.back_stack.append(self.current)
+                self.forward_stack.clear()
+            self.special_view = "this_pc"
+            self.tab_label.set_text("PC Ini")
+            self._populate_this_pc()
+            self.stack.set_visible_child_name("this_pc")
+            if self.win._active_tab() is self:
+                self.win._sync_chrome_to_tab(self)
+                self.win._rebuild_top_tabbar()
 
-            # 1. Quick Access (Akses Cepat) 3-column card grid
-            qa_hdr = Gtk.Label(xalign=0)
-            qa_hdr.set_markup("<b>▾  Akses Cepat</b>")
-            self.home_box.pack_start(qa_hdr, False, False, 0)
+        def _populate_this_pc(self):
+            for ch in self.this_pc_box.get_children():
+                self.this_pc_box.remove(ch)
 
-            qa_grid = Gtk.Grid(column_spacing=12, row_spacing=10, column_homogeneous=True)
+            # Collect mounted & unmounted drives
+            drive_entries = []
+            root_path = pathlib.Path("/")
+            drive_entries.append(("Sistem (/)", root_path, None, None, True))
+            seen_uris = {root_path.as_uri()}
+
+            for vol in self.win._vol_monitor.get_volumes():
+                mount = vol.get_mount()
+                name = vol.get_name()
+                if mount:
+                    rf = mount.get_root()
+                    if rf:
+                        loc = _location_from_input(rf)
+                        uri = _location_uri(loc)
+                        if uri not in seen_uris:
+                            seen_uris.add(uri)
+                            drive_entries.append((name, loc, mount, vol, True))
+                else:
+                    drive_entries.append((name, None, None, vol, False))
+
+            for mount in self.win._vol_monitor.get_mounts():
+                rf = mount.get_root()
+                if not rf:
+                    continue
+                loc = _location_from_input(rf)
+                uri = _location_uri(loc)
+                if uri not in seen_uris:
+                    seen_uris.add(uri)
+                    drive_entries.append((mount.get_name(), loc, mount, None, True))
+
+            # 1. Collapsible "Perangkat dan Drive" (Windows 11 capacity cards)
+            d_grid = Gtk.Grid(column_spacing=12, row_spacing=10, column_homogeneous=True)
+            drive_pb = svg_to_pixbuf(render_sidebar_icon_svg("Drive", SIDEBAR_COLORS["Drive"]), 38)
+            for idx, (name, loc, mount, vol, is_mounted) in enumerate(drive_entries):
+                card = Gtk.Button()
+                card.get_style_context().add_class("w11-qa-card")
+                row = Gtk.Box(spacing=12)
+                img = Gtk.Image.new_from_pixbuf(drive_pb)
+                if not is_mounted:
+                    img.set_opacity(0.45)
+                row.pack_start(img, False, False, 0)
+
+                col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+                t_lbl = Gtk.Label(xalign=0)
+                t_lbl.set_markup(f"<b>{GLib.markup_escape_text(name)}</b>")
+                t_lbl.set_ellipsize(3)
+                col.pack_start(t_lbl, False, False, 0)
+
+                if is_mounted and isinstance(loc, pathlib.Path):
+                    total_b, _used_b, free_b, frac = get_drive_usage(loc)
+                    pbar = Gtk.ProgressBar()
+                    pbar.set_fraction(frac)
+                    pbar.get_style_context().add_class("w11-drive-bar")
+                    if frac >= 0.88:
+                        pbar.get_style_context().add_class("w11-drive-bar-warn")
+                    col.pack_start(pbar, False, False, 0)
+                    cap_lbl = Gtk.Label(label=f"{format_size(free_b)} bebas dari {format_size(total_b)}", xalign=0)
+                    cap_lbl.set_opacity(0.72)
+                    col.pack_start(cap_lbl, False, False, 0)
+                elif is_mounted:
+                    cap_lbl = Gtk.Label(label="Lokasi jaringan terpasang", xalign=0)
+                    cap_lbl.set_opacity(0.68)
+                    col.pack_start(cap_lbl, False, False, 0)
+                else:
+                    cap_lbl = Gtk.Label(label="Belum dipasang — klik untuk memasang", xalign=0)
+                    cap_lbl.set_opacity(0.60)
+                    col.pack_start(cap_lbl, False, False, 0)
+
+                row.pack_start(col, True, True, 0)
+                card.add(row)
+
+                if is_mounted and loc is not None:
+                    card.connect("clicked", lambda _w, p=loc: self.navigate(p))
+                    def on_drv_rclick(w, ev, nm=name, p=loc, m=mount):
+                        if ev.button != 3:
+                            return False
+                        acts = [
+                            ("document-open-symbolic", "Buka", "Enter", True, lambda: self.navigate(p)),
+                            ("tab-new-symbolic", "Buka di Tab Baru", "", True, lambda: self.win.add_tab(p)),
+                            ("window-new-symbolic", "Buka di Jendela Baru", "", True, lambda: self.win._action_new_window(p)),
+                        ]
+                        if m is not None and (m.can_eject() or m.can_unmount()):
+                            acts.append(("media-eject-symbolic", f"Copot {nm}", "", True, lambda: self.win._unmount_drive(m, nm)))
+                        if isinstance(p, pathlib.Path):
+                            acts.append(("document-properties-symbolic", "Properti", "Alt+Enter", True, lambda: self.win._open_properties_dialog(p)))
+                        self.win._popup_item_popover(w, ev, acts)
+                        return True
+                    card.connect("button-press-event", on_drv_rclick)
+                elif vol is not None:
+                    card.connect("clicked", lambda _w, v=vol, nm=name: self.win._mount_volume(v, nm))
+                    def on_unm_rclick(w, ev, v=vol, nm=name):
+                        if ev.button != 3:
+                            return False
+                        self.win._popup_item_popover(w, ev, [
+                            ("drive-harddisk-symbolic", f"Pasang {nm}", "", True, lambda: self.win._mount_volume(v, nm)),
+                        ])
+                        return True
+                    card.connect("button-press-event", on_unm_rclick)
+
+                d_grid.attach(card, idx % 3, idx // 3, 1, 1)
+
+            self.this_pc_box.pack_start(
+                self._make_collapsible_section("pc_drives", f"Perangkat dan Drive ({len(drive_entries)})", d_grid),
+                False, False, 0,
+            )
+
+            # 2. Collapsible "Folder" section inside This PC
+            f_grid = Gtk.Grid(column_spacing=12, row_spacing=10, column_homogeneous=True)
             base_home = pathlib.Path.home()
-            qa_items = [
+            std_folders = [
                 ("Desktop", "Desktop", base_home / "Desktop"),
                 ("Documents", "Documents", base_home / "Documents"),
                 ("Downloads", "Downloads", base_home / "Downloads"),
@@ -1348,35 +1593,81 @@ def run_gui(start_dir: str | None = None) -> int:
                 ("Music", "Music", base_home / "Music"),
                 ("Videos", "Videos", base_home / "Videos"),
             ]
+            for idx, (lbl, kind, target) in enumerate(std_folders):
+                fc = Gtk.Button()
+                fc.get_style_context().add_class("w11-qa-card")
+                r = Gtk.Box(spacing=10)
+                pb = svg_to_pixbuf(render_sidebar_icon_svg(kind, SIDEBAR_COLORS.get(kind, "#4CC2FF")), 30)
+                r.pack_start(Gtk.Image.new_from_pixbuf(pb), False, False, 0)
+                tl = Gtk.Label(xalign=0)
+                tl.set_markup(f"<b>{GLib.markup_escape_text(lbl)}</b>")
+                r.pack_start(tl, True, True, 0)
+                fc.add(r)
+                fc.connect("clicked", lambda _w, p=target: self.navigate(p))
+                fc.connect("button-press-event", lambda w, ev, p=target: self.win._on_folder_card_rclick(w, ev, p, pinned=self.win._is_pinned(p)))
+                f_grid.attach(fc, idx % 3, idx // 3, 1, 1)
+
+            self.this_pc_box.pack_start(
+                self._make_collapsible_section("pc_folders", "Folder (6)", f_grid),
+                False, False, 0,
+            )
+            self.this_pc_box.show_all()
+
+        def _populate_home_hub(self):
+            for ch in self.home_box.get_children():
+                self.home_box.remove(ch)
+
+            # 1. Collapsible Quick Access (real pinned folders + real clickable pin button + right-click)
+            qa_grid = Gtk.Grid(column_spacing=12, row_spacing=10, column_homogeneous=True)
+            qa_items = get_pinned_folders(self.win.cfg)
             for idx, (label, kind, target) in enumerate(qa_items):
-                card = Gtk.Button()
-                card.get_style_context().add_class("w11-qa-card")
+                card_box = Gtk.Box(spacing=0)
+                card_box.get_style_context().add_class("w11-qa-card")
+
+                open_btn = Gtk.Button()
+                open_btn.set_relief(Gtk.ReliefStyle.NONE)
                 row = Gtk.Box(spacing=12)
                 color = SIDEBAR_COLORS.get(kind, "#4CC2FF")
-                pb = svg_to_pixbuf(render_sidebar_icon_svg(kind, color), 38)
+                pb = svg_to_pixbuf(render_sidebar_icon_svg(kind, color), 36)
                 row.pack_start(Gtk.Image.new_from_pixbuf(pb), False, False, 0)
                 col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
                 t_lbl = Gtk.Label(xalign=0)
                 t_lbl.set_markup(f"<b>{GLib.markup_escape_text(label)}</b>")
-                s_lbl = Gtk.Label(label="Tersimpan lokal  📌", xalign=0)
-                s_lbl.set_opacity(0.65)
+                t_lbl.set_ellipsize(3)
+                s_lbl = Gtk.Label(label="Tersimpan lokal", xalign=0)
+                s_lbl.set_opacity(0.62)
                 col.pack_start(t_lbl, False, False, 0)
                 col.pack_start(s_lbl, False, False, 0)
                 row.pack_start(col, True, True, 0)
-                card.add(row)
-                card.connect("clicked", lambda _w, p=target: self.navigate(p))
-                qa_grid.attach(card, idx % 3, idx // 3, 1, 1)
-            self.home_box.pack_start(qa_grid, False, False, 2)
+                open_btn.add(row)
+                open_btn.connect("clicked", lambda _w, p=target: self.navigate(p))
+                open_btn.connect("button-press-event", lambda w, ev, p=target: self.win._on_folder_card_rclick(w, ev, p, pinned=True))
+                card_box.pack_start(open_btn, True, True, 0)
 
-            # 2. Favorites (Bookmark)
-            fv_hdr = Gtk.Label(xalign=0)
-            fv_hdr.set_markup("<b>▾  Favorit</b>")
-            self.home_box.pack_start(fv_hdr, False, False, 4)
+                pin_btn = Gtk.Button.new_from_icon_name("view-pin-symbolic", Gtk.IconSize.MENU)
+                pin_btn.set_relief(Gtk.ReliefStyle.NONE)
+                pin_btn.set_valign(Gtk.Align.START)
+                pin_btn.get_style_context().add_class("w11-pin-btn")
+                pin_btn.set_tooltip_text(f"Lepas sematan '{label}' dari Akses Cepat")
+                pin_btn.connect("clicked", lambda _w, p=target: self.win._toggle_pin_folder(p))
+                card_box.pack_end(pin_btn, False, False, 0)
+
+                qa_grid.attach(card_box, idx % 3, idx // 3, 1, 1)
+
+            qa_content: Gtk.Widget = qa_grid
+            if not qa_items:
+                qa_content = Gtk.Label(label="Belum ada folder disematkan. Klik kanan folder lalu pilih 'Sematkan ke Akses Cepat'.", xalign=0)
+                qa_content.set_opacity(0.62)
+            self.home_box.pack_start(
+                self._make_collapsible_section("qa", f"Akses Cepat ({len(qa_items)})", qa_content),
+                False, False, 0,
+            )
+
+            # 2. Collapsible Favorites (Bookmarks) with right-click support
             bms = load_bookmarks()
             if not bms:
-                empty_bm = Gtk.Label(label="Setelah kamu menandai folder favorit (Ctrl+D), daftarnya akan tampil di sini.", xalign=0)
-                empty_bm.set_opacity(0.60)
-                self.home_box.pack_start(empty_bm, False, False, 0)
+                fav_widget: Gtk.Widget = Gtk.Label(label="Setelah kamu menandai folder favorit (Ctrl+D), daftarnya akan tampil di sini.", xalign=0)
+                fav_widget.set_opacity(0.60)
             else:
                 bm_grid = Gtk.Grid(column_spacing=10, row_spacing=8, column_homogeneous=True)
                 for idx, (lbl, bpath) in enumerate(bms):
@@ -1387,6 +1678,7 @@ def run_gui(start_dir: str | None = None) -> int:
                     c = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
                     nl = Gtk.Label(xalign=0)
                     nl.set_markup(f"<b>{GLib.markup_escape_text(lbl)}</b>")
+                    nl.set_ellipsize(3)
                     pl = Gtk.Label(label=str(bpath), xalign=0)
                     pl.set_ellipsize(3)
                     pl.set_opacity(0.60)
@@ -1395,14 +1687,15 @@ def run_gui(start_dir: str | None = None) -> int:
                     r.pack_start(c, True, True, 0)
                     bcard.add(r)
                     bcard.connect("clicked", lambda _w, p=bpath: self.navigate(p))
+                    bcard.connect("button-press-event", lambda w, ev, p=bpath: self.win._on_folder_card_rclick(w, ev, p, pinned=self.win._is_pinned(p), is_bookmark=True))
                     bm_grid.attach(bcard, idx % 3, idx // 3, 1, 1)
-                self.home_box.pack_start(bm_grid, False, False, 0)
+                fav_widget = bm_grid
+            self.home_box.pack_start(
+                self._make_collapsible_section("fav", f"Favorit ({len(bms)})", fav_widget),
+                False, False, 0,
+            )
 
-            # 3. Recent Files (File Terbaru)
-            rc_hdr = Gtk.Label(xalign=0)
-            rc_hdr.set_markup("<b>▾  Terbaru</b>")
-            self.home_box.pack_start(rc_hdr, False, False, 4)
-
+            # 3. Collapsible Recent Files with right-click support
             recent_items = []
             try:
                 mgr = Gtk.RecentManager.get_default()
@@ -1417,9 +1710,8 @@ def run_gui(start_dir: str | None = None) -> int:
                 pass
 
             if not recent_items:
-                empty_rc = Gtk.Label(label="Setelah kamu membuka beberapa file, file terbaru akan ditampilkan di sini.", xalign=0)
-                empty_rc.set_opacity(0.60)
-                self.home_box.pack_start(empty_rc, False, False, 0)
+                rec_widget: Gtk.Widget = Gtk.Label(label="Setelah kamu membuka beberapa file, file terbaru akan ditampilkan di sini.", xalign=0)
+                rec_widget.set_opacity(0.60)
             else:
                 theme = Gtk.IconTheme.get_default()
                 rc_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
@@ -1445,9 +1737,27 @@ def run_gui(start_dir: str | None = None) -> int:
                     row.pack_start(pl, True, True, 0)
                     rbtn.add(row)
                     rbtn.connect("clicked", lambda _w, p=fpath: subprocess.Popen(["xdg-open", str(p)]))
-                    rc_box.pack_start(rbtn, False, False, 0)
-                self.home_box.pack_start(rc_box, False, False, 0)
 
+                    def on_rc_rclick(w, ev, p=fpath):
+                        if ev.button != 3:
+                            return False
+                        self.win._popup_item_popover(w, ev, [
+                            ("document-open-symbolic", "Buka", "Enter", True, lambda: subprocess.Popen(["xdg-open", str(p)])),
+                            ("applications-other-symbolic", "Buka dengan…", "›", True, lambda: self.win._open_with_dialog(p)),
+                            ("folder-open-symbolic", "Buka Lokasi File", "", True, lambda: self.navigate(p.parent)),
+                            ("insert-link-symbolic", "Salin sebagai path", "", True, lambda: (Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(str(p), -1), self.win._set_status("Lokasi disalin."))),
+                            ("document-properties-symbolic", "Properti", "Alt+Enter", True, lambda: self.win._open_properties_dialog(p)),
+                        ])
+                        return True
+
+                    rbtn.connect("button-press-event", on_rc_rclick)
+                    rc_box.pack_start(rbtn, False, False, 0)
+                rec_widget = rc_box
+
+            self.home_box.pack_start(
+                self._make_collapsible_section("rec", f"Terbaru ({min(12, len(recent_items))})", rec_widget),
+                False, False, 0,
+            )
             self.home_box.show_all()
 
         def navigate(self, target, push_history: bool = True):
@@ -1462,10 +1772,10 @@ def run_gui(start_dir: str | None = None) -> int:
                 return
             self.cancel_search()
             resolved = target.resolve() if isinstance(target, pathlib.Path) else target
-            if push_history and (self.is_home_hub or _location_uri(resolved) != _location_uri(self.current)):
+            if push_history and (self.special_view is not None or _location_uri(resolved) != _location_uri(self.current)):
                 self.back_stack.append(self.current)
                 self.forward_stack.clear()
-            self.is_home_hub = False
+            self.special_view = None
             self.current = resolved
             self.tab_label.set_text(_location_name(self.current) or "/")
             self.stack.set_visible_child_name(self.win.view_mode)
@@ -1657,6 +1967,7 @@ def run_gui(start_dir: str | None = None) -> int:
             self._pane2_box: Gtk.Box | None = None
             self._focused_pane = 1
             self._search_debounce_id = 0
+            self._pc_expanded = True
             self._undo = UndoStack()
             self._folder_pb_cache: dict[tuple[str, int], GdkPixbuf.Pixbuf] = {}
             self._trash_files_dir = (pathlib.Path.home() / ".local/share/Trash/files").resolve()
@@ -1695,7 +2006,14 @@ def run_gui(start_dir: str | None = None) -> int:
             self._back_btn = self._icon_btn("go-previous-symbolic", "Kembali (Alt+Left)", lambda _w: self._active_tab().go_back())
             self._fwd_btn = self._icon_btn("go-next-symbolic", "Maju (Alt+Right)", lambda _w: self._active_tab().go_forward())
             self._up_btn = self._icon_btn("go-up-symbolic", "Naik satu folder", lambda _w: self._active_tab().navigate(_location_parent(self._active_tab().current)))
-            self._ref_btn = self._icon_btn("view-refresh-symbolic", "Muat Ulang (F5)", lambda _w: self._active_tab()._populate_home_hub() if self._active_tab().is_home_hub else self._active_tab().reload())
+            self._ref_btn = self._icon_btn(
+                "view-refresh-symbolic", "Muat Ulang (F5)",
+                lambda _w: (
+                    self._active_tab()._populate_home_hub() if self._active_tab().is_home_hub
+                    else self._active_tab()._populate_this_pc() if self._active_tab().is_this_pc
+                    else self._active_tab().reload()
+                ),
+            )
             for b in (self._back_btn, self._fwd_btn, self._up_btn, self._ref_btn):
                 navbar.pack_start(b, False, False, 0)
 
@@ -1953,7 +2271,86 @@ def run_gui(start_dir: str | None = None) -> int:
             btn.connect("clicked", cb)
             return btn
 
-        def _make_colored_side_btn(self, label: str, kind: str, cb, drop_target: pathlib.Path | None = None, pinned: bool = False) -> Gtk.Button:
+        def _is_pinned(self, target: pathlib.Path) -> bool:
+            resolved = str(target.resolve())
+            return any(str(p.resolve()) == resolved for _l, _k, p in get_pinned_folders(self.cfg))
+
+        def _toggle_pin_folder(self, target: pathlib.Path):
+            resolved = str(target.resolve())
+            cur = [str(p.resolve()) for _l, _k, p in get_pinned_folders(self.cfg)]
+            if resolved in cur:
+                cur = [x for x in cur if x != resolved]
+                msg = f"Sematan dilepas: {target.name or '/'}"
+            else:
+                cur.append(resolved)
+                msg = f"Disematkan ke Akses Cepat: {target.name or '/'}"
+            self.cfg["pinned_folders"] = cur
+            save_config(self.cfg)
+            self._populate_sidebar()
+            for t in self.tabs:
+                if t.is_home_hub:
+                    t._populate_home_hub()
+            self._set_status(msg)
+
+        def _popup_item_popover(self, anchor: Gtk.Widget, event, actions: list[tuple[str, str, str, bool, object]]):
+            pop = Gtk.Popover.new(anchor)
+            pop.set_position(Gtk.PositionType.BOTTOM)
+            rect = Gdk.Rectangle()
+            rect.x = max(1, int(getattr(event, "x", 16)))
+            rect.y = max(1, int(getattr(event, "y", 12)))
+            rect.width = 1
+            rect.height = 1
+            pop.set_pointing_to(rect)
+
+            vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            vbox.get_style_context().add_class("w11-ctx-box")
+            vbox.set_size_request(230, -1)
+            for icon_name, label, shortcut, enabled, cb in actions:
+                if label == "-":
+                    vbox.pack_start(Gtk.Separator(), False, False, 2)
+                    continue
+                if not enabled:
+                    continue
+                btn = Gtk.Button()
+                btn.set_relief(Gtk.ReliefStyle.NONE)
+                btn.get_style_context().add_class("w11-ctx-item")
+                row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+                row.pack_start(Gtk.Image.new_from_icon_name(icon_name, Gtk.IconSize.MENU), False, False, 0)
+                row.pack_start(Gtk.Label(label=label, xalign=0), True, True, 0)
+                if shortcut:
+                    sc = Gtk.Label(label=shortcut, xalign=1)
+                    sc.get_style_context().add_class("w11-ctx-shortcut")
+                    row.pack_end(sc, False, False, 0)
+                btn.add(row)
+                btn.connect("clicked", lambda _w, fn=cb: (pop.popdown(), fn()))
+                vbox.pack_start(btn, False, False, 0)
+            pop.add(vbox)
+            vbox.show_all()
+            pop.popup()
+
+        def _on_folder_card_rclick(self, anchor: Gtk.Widget, event, target: pathlib.Path, pinned: bool = False, is_bookmark: bool = False) -> bool:
+            if event.button != 3:
+                return False
+            acts = [
+                ("document-open-symbolic", "Buka", "Enter", True, lambda: self._active_tab().navigate(target)),
+                ("tab-new-symbolic", "Buka di Tab Baru", "", True, lambda: self.add_tab(target)),
+                ("window-new-symbolic", "Buka di Jendela Baru", "", True, lambda: self._action_new_window(target)),
+                ("utilities-terminal-symbolic", "Buka di Terminal", "", True, lambda: subprocess.Popen(["x-terminal-emulator"], cwd=str(target))),
+                ("-", "-", "", True, None),
+                ("view-pin-symbolic", "Lepas dari Akses Cepat" if pinned else "Sematkan ke Akses Cepat", "", True, lambda: self._toggle_pin_folder(target)),
+            ]
+            if is_bookmark:
+                acts.append(("user-trash-symbolic", "Hapus dari Favorit", "", True, lambda: self._action_remove_bookmark(target)))
+            else:
+                acts.append(("starred-symbolic", "Tambah ke Favorit", "Ctrl+D", True, lambda: self._action_add_bookmark(target)))
+            acts.extend([
+                ("insert-link-symbolic", "Salin sebagai path", "", True, lambda: (Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(str(target), -1), self._set_status("Lokasi disalin."))),
+                ("document-properties-symbolic", "Properti", "Alt+Enter", True, lambda: self._open_properties_dialog(target)),
+            ])
+            self._popup_item_popover(anchor, event, acts)
+            return True
+
+        def _make_colored_side_btn(self, label: str, kind: str, cb, drop_target: pathlib.Path | None = None) -> Gtk.Button:
             btn = Gtk.Button()
             btn.get_style_context().add_class("w11-side-btn")
             row = Gtk.Box(spacing=9)
@@ -1963,10 +2360,6 @@ def run_gui(start_dir: str | None = None) -> int:
             lbl = Gtk.Label(label=label, xalign=0)
             lbl.set_ellipsize(3)
             row.pack_start(lbl, True, True, 0)
-            if pinned:
-                pin = Gtk.Image.new_from_icon_name("view-pin-symbolic", Gtk.IconSize.MENU)
-                pin.set_opacity(0.45)
-                row.pack_end(pin, False, False, 0)
             btn.add(row)
             btn.connect("clicked", cb)
 
@@ -2003,46 +2396,67 @@ def run_gui(start_dir: str | None = None) -> int:
                 False, False, 0,
             )
             home_dir = pathlib.Path.home()
-            self._sidebar_box.pack_start(
-                self._make_colored_side_btn(f"Folder ({home_dir.name})", "Documents", lambda _w: self._active_tab().navigate(home_dir), drop_target=home_dir),
-                False, False, 0,
-            )
-            self._sidebar_box.pack_start(Gtk.Separator(), False, False, 6)
+            home_btn = self._make_colored_side_btn(f"Folder ({home_dir.name})", "Documents", lambda _w: self._active_tab().navigate(home_dir), drop_target=home_dir)
+            home_btn.connect("button-press-event", lambda w, ev, p=home_dir: self._on_folder_card_rclick(w, ev, p, pinned=self._is_pinned(p)))
+            self._sidebar_box.pack_start(home_btn, False, False, 0)
+            self._sidebar_box.pack_start(Gtk.Separator(), False, False, 5)
 
-            for label, kind, target in get_shortcuts():
-                if kind == "Home":
-                    continue
-                self._sidebar_box.pack_start(
-                    self._make_colored_side_btn(label, kind, lambda _w, t=target: self._active_tab().navigate(t), drop_target=target, pinned=True),
-                    False, False, 0,
-                )
+            # Real pinned Quick Access folders with clickable unpin button + right-click menu
+            pinned_items = get_pinned_folders(self.cfg)
+            pinned_keys = {str(p.resolve()) for _l, _k, p in pinned_items}
+            for label, kind, target in pinned_items:
+                prow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+                btn = self._make_colored_side_btn(label, kind, lambda _w, t=target: self._active_tab().navigate(t), drop_target=target)
+                btn.connect("button-press-event", lambda w, ev, p=target: self._on_folder_card_rclick(w, ev, p, pinned=True))
+                prow.pack_start(btn, True, True, 0)
 
-            bms = load_bookmarks()
-            if bms:
-                for lbl, bpath in bms:
-                    btn = self._make_colored_side_btn(lbl, "Bookmark", lambda _w, p=bpath: self._active_tab().navigate(p), drop_target=bpath, pinned=True)
-                    btn.connect("button-press-event", lambda _w, ev, p=bpath: self._on_bookmark_click(ev, p))
+                unpin = Gtk.Button.new_from_icon_name("view-pin-symbolic", Gtk.IconSize.MENU)
+                unpin.set_relief(Gtk.ReliefStyle.NONE)
+                unpin.get_style_context().add_class("w11-pin-btn")
+                unpin.set_tooltip_text(f"Lepas pin '{label}'")
+                unpin.connect("clicked", lambda _w, p=target: self._toggle_pin_folder(p))
+                prow.pack_end(unpin, False, False, 0)
+                self._sidebar_box.pack_start(prow, False, False, 0)
+
+            # Deduplicated extra bookmarks (skip ones already shown in pinned Quick Access)
+            extra_bms = [(lbl, bp) for lbl, bp in load_bookmarks() if str(bp.resolve()) not in pinned_keys]
+            if extra_bms:
+                for lbl, bpath in extra_bms:
+                    btn = self._make_colored_side_btn(lbl, "Bookmark", lambda _w, p=bpath: self._active_tab().navigate(p), drop_target=bpath)
+                    btn.connect("button-press-event", lambda w, ev, p=bpath: self._on_folder_card_rclick(w, ev, p, pinned=False, is_bookmark=True))
                     self._sidebar_box.pack_start(btn, False, False, 0)
 
-            self._sidebar_box.pack_start(Gtk.Separator(), False, False, 6)
-            hdr2 = Gtk.Label(xalign=0)
-            hdr2.set_markup("<small><b>▾  PC Ini &amp; Drive</b></small>")
-            hdr2.set_margin_start(6)
-            self._sidebar_box.pack_start(hdr2, False, False, 4)
-            self._sidebar_box.pack_start(
-                self._make_colored_side_btn(
-                    "Kelola akun cloud", "Bookmark", lambda _w: self._manage_online_accounts()
-                ),
-                False, False, 0,
-            )
+            self._sidebar_box.pack_start(Gtk.Separator(), False, False, 5)
 
-            self._sidebar_box.pack_start(
+            # Real Collapsible "PC Ini & Drive": left arrow expands/collapses, clicking label opens This PC drives view
+            pc_hdr_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
+            pc_rev = Gtk.Revealer()
+            pc_rev.set_transition_type(Gtk.RevealerTransitionType.SLIDE_DOWN)
+            pc_rev.set_transition_duration(120)
+            pc_rev.set_reveal_child(self._pc_expanded)
+
+            pc_arrow = Gtk.Button(label="▾" if self._pc_expanded else "▸")
+            pc_arrow.set_relief(Gtk.ReliefStyle.NONE)
+            pc_arrow.get_style_context().add_class("w11-section-btn")
+            pc_arrow.set_tooltip_text("Susutkan / sebarkan daftar Drive")
+
+            def toggle_pc(_w):
+                self._pc_expanded = not pc_rev.get_reveal_child()
+                pc_rev.set_reveal_child(self._pc_expanded)
+                pc_arrow.set_label("▾" if self._pc_expanded else "▸")
+
+            pc_arrow.connect("clicked", toggle_pc)
+            pc_hdr_row.pack_start(pc_arrow, False, False, 0)
+
+            pc_btn = self._make_colored_side_btn("PC Ini & Drive", "Drive", lambda _w: self._active_tab().navigate_this_pc())
+            pc_hdr_row.pack_start(pc_btn, True, True, 0)
+            self._sidebar_box.pack_start(pc_hdr_row, False, False, 0)
+
+            pc_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            pc_box.set_margin_start(14)
+
+            pc_box.pack_start(
                 self._make_colored_side_btn("Sistem (/)", "Drive", lambda _w: self._active_tab().navigate(pathlib.Path("/"))),
-                False, False, 0,
-            )
-            trash_path = self._trash_files_dir
-            self._sidebar_box.pack_start(
-                self._make_colored_side_btn("Sampah (Trash)", "Trash", lambda _w: self._open_trash(trash_path), drop_target=trash_path),
                 False, False, 0,
             )
 
@@ -2061,11 +2475,11 @@ def run_gui(start_dir: str | None = None) -> int:
                         if mount.can_eject() or mount.can_unmount():
                             ej = self._icon_btn("media-eject-symbolic", f"Copot {name}", lambda _w, m=mount, n=name: self._unmount_drive(m, n))
                             row.pack_end(ej, False, False, 0)
-                        self._sidebar_box.pack_start(row, False, False, 0)
+                        pc_box.pack_start(row, False, False, 0)
                 else:
                     btn = self._make_colored_side_btn(f"{name} (Pasang)", "Drive", lambda _w, v=vol, n=name: self._mount_volume(v, n))
                     row.pack_start(btn, True, True, 0)
-                    self._sidebar_box.pack_start(row, False, False, 0)
+                    pc_box.pack_start(row, False, False, 0)
 
             for mount in self._vol_monitor.get_mounts():
                 root_f = mount.get_root()
@@ -2082,8 +2496,21 @@ def run_gui(start_dir: str | None = None) -> int:
                 if mount.can_eject() or mount.can_unmount():
                     ej = self._icon_btn("media-eject-symbolic", f"Copot {name}", lambda _w, m=mount, n=name: self._unmount_drive(m, n))
                     row.pack_end(ej, False, False, 0)
-                self._sidebar_box.pack_start(row, False, False, 0)
+                pc_box.pack_start(row, False, False, 0)
 
+            pc_box.pack_start(
+                self._make_colored_side_btn("Kelola akun cloud", "Bookmark", lambda _w: self._manage_online_accounts()),
+                False, False, 0,
+            )
+            pc_rev.add(pc_box)
+            self._sidebar_box.pack_start(pc_rev, False, False, 0)
+
+            self._sidebar_box.pack_start(Gtk.Separator(), False, False, 5)
+            trash_path = self._trash_files_dir
+            self._sidebar_box.pack_start(
+                self._make_colored_side_btn("Sampah (Trash)", "Trash", lambda _w: self._open_trash(trash_path), drop_target=trash_path),
+                False, False, 0,
+            )
             self._sidebar_box.show_all()
 
         def _manage_online_accounts(self):
@@ -2558,10 +2985,10 @@ def run_gui(start_dir: str | None = None) -> int:
             self.view_mode = mode
             self.icon_size = px
             for t in self.tabs:
-                if not t.is_home_hub:
+                if t.special_view is None:
                     t.stack.set_visible_child_name(mode)
                     t.reload()
-            if self._pane2 is not None and not self._pane2.is_home_hub:
+            if self._pane2 is not None and self._pane2.special_view is None:
                 self._pane2.stack.set_visible_child_name(mode)
                 self._pane2.reload()
             if save:
@@ -2576,25 +3003,38 @@ def run_gui(start_dir: str | None = None) -> int:
 
         def _reload_all_tabs(self):
             for t in self.tabs:
-                t._populate_home_hub() if t.is_home_hub else t.reload()
+                if t.is_home_hub:
+                    t._populate_home_hub()
+                elif t.is_this_pc:
+                    t._populate_this_pc()
+                else:
+                    t.reload()
             if self._pane2 is not None:
-                self._pane2._populate_home_hub() if self._pane2.is_home_hub else self._pane2.reload()
+                if self._pane2.is_home_hub:
+                    self._pane2._populate_home_hub()
+                elif self._pane2.is_this_pc:
+                    self._pane2._populate_this_pc()
+                else:
+                    self._pane2.reload()
 
         def _rebuild_top_tabbar(self):
             for ch in self._tab_pills_box.get_children():
                 self._tab_pills_box.remove(ch)
             cur_idx = self._notebook.get_current_page()
-            home_pb = svg_to_pixbuf(render_sidebar_icon_svg("Home", SIDEBAR_COLORS["Home"]), 16)
-            folder_pb = self._get_folder_pixbuf(16)
+            home_pb = svg_to_pixbuf(render_sidebar_icon_svg("Home", SIDEBAR_COLORS["Home"]), 14)
+            pc_pb = svg_to_pixbuf(render_sidebar_icon_svg("Drive", SIDEBAR_COLORS["Drive"]), 14)
+            folder_pb = self._get_folder_pixbuf(14)
             for i, tab in enumerate(self.tabs):
-                pill = Gtk.Box(spacing=6)
+                pill = Gtk.Box(spacing=4)
                 pill.get_style_context().add_class("w11-tab-pill-active" if i == cur_idx else "w11-tab-pill")
                 switch_btn = Gtk.Button()
                 switch_btn.set_relief(Gtk.ReliefStyle.NONE)
-                inner = Gtk.Box(spacing=6)
-                inner.pack_start(Gtk.Image.new_from_pixbuf(home_pb if tab.is_home_hub else folder_pb), False, False, 0)
-                lbl = Gtk.Label(label="Home" if tab.is_home_hub else (_location_name(tab.current) or "/"), xalign=0)
-                lbl.set_max_width_chars(22)
+                inner = Gtk.Box(spacing=5)
+                pb = home_pb if tab.is_home_hub else (pc_pb if tab.is_this_pc else folder_pb)
+                inner.pack_start(Gtk.Image.new_from_pixbuf(pb), False, False, 0)
+                t_text = "Home" if tab.is_home_hub else ("PC Ini" if tab.is_this_pc else (_location_name(tab.current) or "/"))
+                lbl = Gtk.Label(label=t_text, xalign=0)
+                lbl.set_max_width_chars(18)
                 lbl.set_ellipsize(3)
                 inner.pack_start(lbl, False, False, 0)
                 switch_btn.add(inner)
@@ -2673,11 +3113,13 @@ def run_gui(start_dir: str | None = None) -> int:
         def _sync_chrome_to_tab(self, tab: ExplorerTab):
             self._back_btn.set_sensitive(bool(tab.back_stack))
             self._fwd_btn.set_sensitive(bool(tab.forward_stack))
-            self._path_entry.set_text("Home" if tab.is_home_hub else _location_display(tab.current))
-            self._search.set_placeholder_text("Cari di Home..." if tab.is_home_hub else f"Cari di {_location_name(tab.current) or 'folder ini'}...")
+            title_txt = "Home" if tab.is_home_hub else ("PC Ini" if tab.is_this_pc else _location_display(tab.current))
+            self._path_entry.set_text(title_txt)
+            ph = "Cari di Home..." if tab.is_home_hub else ("Cari di PC Ini..." if tab.is_this_pc else f"Cari di {_location_name(tab.current) or 'folder ini'}...")
+            self._search.set_placeholder_text(ph)
             self._search.set_text(tab.filter_text)
             self._rebuild_breadcrumbs(tab)
-            if not tab.is_home_hub and isinstance(tab.current, pathlib.Path) and tab.current.resolve() == self._trash_files_dir:
+            if tab.special_view is None and isinstance(tab.current, pathlib.Path) and tab.current.resolve() == self._trash_files_dir:
                 self._trash_bar.show()
             else:
                 self._trash_bar.hide()
@@ -2695,8 +3137,8 @@ def run_gui(start_dir: str | None = None) -> int:
             self._crumb_box.pack_start(hbtn, False, False, 0)
             self._crumb_box.pack_start(Gtk.Label(label="›"), False, False, 0)
 
-            if tab.is_home_hub:
-                b = Gtk.Button(label="Home")
+            if tab.is_home_hub or tab.is_this_pc:
+                b = Gtk.Button(label="Home" if tab.is_home_hub else "PC Ini")
                 b.set_relief(Gtk.ReliefStyle.NONE)
                 self._crumb_box.pack_start(b, False, False, 0)
                 self._crumb_box.show_all()
@@ -3390,6 +3832,7 @@ def run_gui(start_dir: str | None = None) -> int:
             add_ctx_row(vbox, "applications-other-symbolic", "Buka dengan…", "›", len(sel) == 1 and (not is_local or not sel[0].is_dir()), lambda: self._open_with_dialog(sel[0]))
             add_ctx_row(vbox, "tab-new-symbolic", "Buka di Tab Baru", "", len(sel) == 1 and is_local and sel[0].is_dir(), lambda: self._action_open_in_tab(sel[0]))
             add_ctx_row(vbox, "utilities-terminal-symbolic", "Buka di Terminal", "", is_local, lambda: subprocess.Popen(["x-terminal-emulator"], cwd=str(folder_target)))
+            add_ctx_row(vbox, "view-pin-symbolic", "Lepas dari Akses Cepat" if (is_local and self._is_pinned(folder_target)) else "Sematkan ke Akses Cepat", "", is_local and not in_trash, lambda: self._toggle_pin_folder(folder_target))
             add_ctx_row(vbox, "starred-symbolic", "Tambah ke Favorit", "Ctrl+D", is_local and not in_trash, lambda: self._action_add_bookmark(folder_target))
             add_ctx_row(vbox, "insert-link-symbolic", "Salin sebagai path", "", True, lambda: self._action_copy_path())
             add_ctx_row(vbox, "document-properties-symbolic", "Properti", "Alt+Enter", is_local, lambda: self._open_properties_dialog(sel[0] if sel else tab.current))
