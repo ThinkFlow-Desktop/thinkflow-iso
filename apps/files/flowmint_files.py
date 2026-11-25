@@ -2639,27 +2639,18 @@ def run_gui(start_dir: str | None = None) -> int:
             self.clipboard_mode = mode
             self.clipboard_paths = sel
 
-            # Write cross-app Freedesktop clipboard (x-special/gnome-copied-files + text/uri-list)
-            payload = encode_gnome_clipboard(mode, sel).encode("utf-8")
-            uri_payload = "\n".join(p.resolve().as_uri() for p in sel).encode("utf-8")
+            # Cross-window & cross-app clipboard (GTK3 PyGObject has no set_with_data)
+            payload_txt = encode_gnome_clipboard(mode, sel)
+            clip_cache = pathlib.Path.home() / ".cache/flowmint/clipboard.txt"
+            try:
+                clip_cache.parent.mkdir(parents=True, exist_ok=True)
+                clip_cache.write_text(payload_txt + "\n", encoding="utf-8")
+            except OSError:
+                pass
             cb = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
-            targets = [
-                Gtk.TargetEntry.new("x-special/gnome-copied-files", 0, 1),
-                Gtk.TargetEntry.new("text/uri-list", 0, 2),
-                Gtk.TargetEntry.new("UTF8_STRING", 0, 3),
-            ]
-
-            def get_cb(_clipboard, sel_data, info, _data):
-                if info == 1:
-                    sel_data.set(GNOME_COPIED_ATOM, 8, payload)
-                elif info == 2:
-                    sel_data.set(URI_LIST_ATOM, 8, uri_payload)
-                else:
-                    sel_data.set_text("\n".join(str(p) for p in sel), -1)
-
-            cb.set_with_data(targets, get_cb, lambda *_a: None, None)
+            cb.set_text("\n".join(p.resolve().as_uri() for p in sel), -1)
             verb = "disalin" if mode == "copy" else "dipotong"
-            self._set_status(f"{len(sel)} item {verb} (lintas aplikasi). Tekan Ctrl+V untuk menempel.")
+            self._set_status(f"{len(sel)} item {verb} (lintas jendela). Tekan Ctrl+V untuk menempel.")
 
         def _action_paste(self):
             cb = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
@@ -2677,6 +2668,13 @@ def run_gui(start_dir: str | None = None) -> int:
                 if uri_data and uri_data.get_data():
                     sources = parse_uri_list(uri_data.get_data().decode("utf-8", errors="ignore"))
                     mode = "copy"
+                elif not sources:
+                    clip_cache = pathlib.Path.home() / ".cache/flowmint/clipboard.txt"
+                    if clip_cache.is_file():
+                        text = clip_cache.read_text(encoding="utf-8", errors="ignore")
+                        first = text.splitlines()[0].strip() if text.splitlines() else "copy"
+                        mode = "cut" if first == "cut" else "copy"
+                        sources = parse_uri_list(text)
 
             if not sources:
                 return

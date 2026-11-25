@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <!-- Top pill (ON — FlowMint red knob) -->
+  <rect x="2.5" y="4" width="19" height="7" rx="3.5" fill="rgba(244,244,247,0.14)" stroke="#F4F4F7" stroke-width="1.6"/>
+  <circle cx="17.8" cy="7.5" r="2.7" fill="#E2231A"/>
+  <!-- Bottom pill (OFF — clean white knob) -->
+  <rect x="2.5" y="13" width="19" height="7" rx="3.5" fill="rgba(244,244,247,0.08)" stroke="rgba(244,244,247,0.85)" stroke-width="1.6"/>
+  <circle cx="6.2" cy="16.5" r="2.5" fill="#F4F4F7"/>
+</svg>

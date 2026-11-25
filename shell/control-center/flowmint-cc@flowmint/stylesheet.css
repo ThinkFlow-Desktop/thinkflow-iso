@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* FlowMint F3 Control Center stylesheet (tuned for 1366x768) */
+/* FlowMint F3 Control Center — Ubuntu Quick Settings layout + FlowMint red-glass aesthetic (1366x768) */
 
 .menu.fm-cc-shell,
 .menu.fm-cc-shell.menu-top,
@@ -19,124 +19,201 @@
 }
 
 .fm-cc-root {
-    width: 316px;
+    width: 344px;
     margin: 6px;
-    padding: 14px;
-    spacing: 12px;
-    border-radius: 14px;
-    background-color: rgba(24, 24, 30, 0.94);
+    padding: 15px;
+    spacing: 11px;
+    border-radius: 18px;
+    background-color: rgba(20, 20, 26, 0.94);
     border: 1px solid rgba(255, 255, 255, 0.13);
-    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.58);
     color: #f4f4f7;
 }
 
-.fm-cc-header {
-    font-size: 10pt;
-    font-weight: bold;
-    color: #f4f4f7;
+/* Top Utility Header */
+.fm-cc-topbar {
+    spacing: 8px;
     padding-bottom: 2px;
 }
 
-.fm-cc-grid-row {
-    spacing: 8px;
-}
-
-.fm-cc-tile {
-    width: 138px;
-    border-radius: 10px;
-    padding: 10px 10px;
-    background-color: rgba(255, 255, 255, 0.08);
+.fm-cc-bat-pill {
+    border-radius: 16px;
+    padding: 5px 12px;
+    background-color: rgba(255, 255, 255, 0.09);
     border: 1px solid rgba(255, 255, 255, 0.08);
-    color: #e8e8ee;
+    color: #f4f4f7;
     transition-duration: 120ms;
 }
 
-.fm-cc-tile:hover {
-    background-color: rgba(255, 255, 255, 0.14);
+.fm-cc-bat-pill:hover {
+    background-color: rgba(255, 255, 255, 0.16);
 }
 
-.fm-cc-tile-active {
-    background-color: rgba(200, 35, 51, 0.88);
-    border: 1px solid rgba(255, 255, 255, 0.16);
-    color: #ffffff;
-}
-
-.fm-cc-tile-active:hover {
-    background-color: rgba(230, 0, 18, 0.92);
-}
-
-.fm-cc-tile-title {
+.fm-cc-bat-label {
     font-size: 9pt;
     font-weight: bold;
 }
 
-.fm-cc-tile-sub {
-    font-size: 7.8pt;
-    color: rgba(240, 240, 245, 0.72);
-}
-
-.fm-cc-card {
-    border-radius: 10px;
-    padding: 10px 12px;
-    spacing: 8px;
-    background-color: rgba(255, 255, 255, 0.06);
-    border: 1px solid rgba(255, 255, 255, 0.08);
-}
-
-.fm-cc-section-label {
-    font-size: 8.3pt;
-    font-weight: bold;
-    color: rgba(230, 232, 240, 0.75);
-}
-
-.fm-cc-vol-row {
-    spacing: 8px;
-}
-
-.fm-cc-small-btn {
-    border-radius: 7px;
-    padding: 5px 9px;
-    background-color: rgba(255, 255, 255, 0.10);
-    color: #f4f4f7;
-    font-size: 8.8pt;
-    transition-duration: 100ms;
-}
-
-.fm-cc-small-btn:hover {
-    background-color: rgba(255, 255, 255, 0.18);
-}
-
-.fm-cc-ws-row {
+.fm-cc-top-actions {
     spacing: 6px;
 }
 
-.fm-cc-ws-btn {
-    min-width: 30px;
-    border-radius: 7px;
-    padding: 5px 8px;
+.fm-cc-circle-btn {
+    width: 32px;
+    height: 32px;
+    border-radius: 16px;
     background-color: rgba(255, 255, 255, 0.09);
-    color: #e4e4ec;
-    font-size: 8.8pt;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    color: #f4f4f7;
+    transition-duration: 120ms;
 }
 
-.fm-cc-ws-btn:hover {
+.fm-cc-circle-btn:hover {
     background-color: rgba(255, 255, 255, 0.18);
 }
 
-.fm-cc-ws-active {
-    background-color: #c82333;
+.fm-cc-circle-power:hover {
+    background-color: rgba(226, 35, 26, 0.90);
+    border-color: rgba(255, 255, 255, 0.22);
+}
+
+/* Ubuntu-style Sliders */
+.fm-cc-sliders {
+    spacing: 6px;
+    padding: 4px 2px;
+}
+
+.fm-cc-slider-row {
+    spacing: 8px;
+}
+
+.fm-cc-slider-icon-btn {
+    width: 28px;
+    height: 28px;
+    border-radius: 14px;
+    background-color: transparent;
+    color: #f4f4f7;
+    transition-duration: 100ms;
+}
+
+.fm-cc-slider-icon-btn:hover {
+    background-color: rgba(255, 255, 255, 0.12);
+}
+
+.fm-cc-slider {
+    height: 18px;
+    -slider-height: 5px;
+    -slider-background-color: rgba(255, 255, 255, 0.16);
+    -slider-border-color: transparent;
+    -slider-active-background-color: #e2231a;
+    -slider-active-border-color: transparent;
+    -slider-border-width: 0px;
+    -slider-handle-radius: 7px;
     color: #ffffff;
+}
+
+.fm-cc-slider-pct {
+    width: 36px;
+    text-align: right;
+    font-size: 8.4pt;
+    color: rgba(244, 244, 247, 0.78);
+}
+
+/* 2x3 Quick Toggle Pills */
+.fm-cc-grid-row {
+    spacing: 9px;
+}
+
+.fm-cc-pill {
+    width: 152px;
+    border-radius: 22px;
+    padding: 9px 13px;
+    background-color: rgba(255, 255, 255, 0.09);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    color: #ebebf0;
+    transition-duration: 120ms;
+}
+
+.fm-cc-pill:hover {
+    background-color: rgba(255, 255, 255, 0.15);
+}
+
+.fm-cc-split-pill {
+    padding: 0px;
+}
+
+.fm-cc-split-main {
+    padding: 9px 6px 9px 13px;
+    border-radius: 22px 0px 0px 22px;
+    background-color: transparent;
+    color: inherit;
+}
+
+.fm-cc-split-arrow {
+    padding: 0px 10px 0px 6px;
+    border-radius: 0px 22px 22px 0px;
+    border-left: 1px solid rgba(255, 255, 255, 0.14);
+    background-color: transparent;
+    color: inherit;
+}
+
+.fm-cc-split-arrow:hover {
+    background-color: rgba(255, 255, 255, 0.14);
+}
+
+.fm-cc-pill-active {
+    background-color: rgba(226, 35, 26, 0.90);
+    border: 1px solid rgba(255, 255, 255, 0.20);
+    color: #ffffff;
+}
+
+.fm-cc-pill-active:hover {
+    background-color: rgba(240, 46, 36, 0.95);
+}
+
+.fm-cc-pill-title {
+    font-size: 9pt;
     font-weight: bold;
 }
 
-.fm-cc-footer-btn {
-    border-radius: 8px;
-    padding: 7px 10px;
-    background-color: rgba(255, 255, 255, 0.07);
-    color: #e6e6ee;
-    font-size: 8.8pt;
+.fm-cc-pill-sub {
+    font-size: 7.7pt;
+    color: rgba(244, 244, 247, 0.78);
 }
 
-.fm-cc-footer-btn:hover {
-    background-color: rgba(255, 255, 255, 0.15);
+/* Compact Workspace Strip */
+.fm-cc-ws-bar {
+    spacing: 8px;
+    padding-top: 4px;
+    border-top: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.fm-cc-ws-label {
+    font-size: 8.2pt;
+    font-weight: bold;
+    color: rgba(235, 236, 244, 0.70);
+}
+
+.fm-cc-ws-row {
+    spacing: 5px;
+}
+
+.fm-cc-ws-btn {
+    min-width: 26px;
+    border-radius: 12px;
+    padding: 4px 8px;
+    background-color: rgba(255, 255, 255, 0.08);
+    color: #e4e4ec;
+    font-size: 8.4pt;
+    transition-duration: 100ms;
+}
+
+.fm-cc-ws-btn:hover {
+    background-color: rgba(255, 255, 255, 0.17);
+}
+
+.fm-cc-ws-active {
+    background-color: #e2231a;
+    color: #ffffff;
+    font-weight: bold;
 }
