@@ -69,7 +69,11 @@ class FlowMintMenuApplet extends Applet.TextIconApplet {
     }
 
     _updateIcon() {
-        const defaultLogo = `${GLib.get_home_dir()}/.local/share/icons/FlowMint/scalable/apps/distributor-logo.svg`;
+        const isLight = this._themeSettings && this._themeSettings.get_string("name") === "FlowMint-Light";
+        const home = GLib.get_home_dir();
+        const lightLogo = `${home}/.local/share/icons/FlowMint-Light/scalable/apps/distributor-logo.svg`;
+        const darkLogo = `${home}/.local/share/icons/FlowMint/scalable/apps/distributor-logo.svg`;
+        const defaultLogo = (isLight && GLib.file_test(lightLogo, GLib.FileTest.EXISTS)) ? lightLogo : darkLogo;
         const iconName = this.menuIcon || (GLib.file_test(defaultLogo, GLib.FileTest.EXISTS) ? defaultLogo : "start-here");
         if (GLib.file_test(iconName, GLib.FileTest.EXISTS)) {
             this.set_applet_icon_path(iconName);
@@ -116,6 +120,7 @@ class FlowMintMenuApplet extends Applet.TextIconApplet {
             } else {
                 this._root.remove_style_class_name("fm-light");
             }
+            this._updateIcon();
         };
         syncTheme();
         this._themeSettings.connect("changed::name", syncTheme);

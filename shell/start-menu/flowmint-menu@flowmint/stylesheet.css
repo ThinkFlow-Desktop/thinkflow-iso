@@ -28,50 +28,6 @@
     box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
 }
 
-.fm-menu-root.fm-light {
-    border: 1px solid rgba(20, 20, 28, 0.14);
-    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.18);
-}
-
-.fm-menu-root.fm-light .fm-sidebar {
-    background-color: rgba(238, 239, 245, 0.97);
-}
-
-.fm-menu-root.fm-light .fm-main {
-    background-color: rgba(250, 250, 254, 0.97);
-}
-
-.fm-menu-root.fm-light .fm-username,
-.fm-menu-root.fm-light .fm-place-btn,
-.fm-menu-root.fm-light .fm-cat-btn,
-.fm-menu-root.fm-light .fm-app-btn,
-.fm-menu-root.fm-light .fm-power-btn,
-.fm-menu-root.fm-light .fm-search-entry {
-    color: #18181f;
-}
-
-.fm-menu-root.fm-light .fm-search-entry {
-    background-color: rgba(20, 20, 28, 0.06);
-    border-color: rgba(20, 20, 28, 0.14);
-}
-
-.fm-menu-root.fm-light .fm-place-btn:hover,
-.fm-menu-root.fm-light .fm-cat-btn:hover,
-.fm-menu-root.fm-light .fm-app-btn:hover,
-.fm-menu-root.fm-light .fm-power-btn:hover {
-    background-color: rgba(20, 20, 28, 0.09);
-}
-
-.fm-menu-root.fm-light .fm-cat-active,
-.fm-menu-root.fm-light .fm-cat-active:hover {
-    background-color: #e2231a;
-    color: #ffffff;
-}
-
-.fm-menu-root.fm-light .fm-divider {
-    background-color: rgba(20, 20, 28, 0.10);
-}
-
 .fm-sidebar {
     width: 176px;
     background-color: rgba(44, 45, 52, 0.96);
@@ -231,4 +187,73 @@
 
 .fm-search-entry:focus {
     border: 1px solid rgba(230, 0, 18, 0.78);
+}
+
+/* FlowMint Light Theme — placed at bottom so it cleanly overrides dark rules */
+.fm-menu-root.fm-light {
+    border: 1px solid rgba(20, 20, 28, 0.15);
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.18);
+}
+
+.fm-menu-root.fm-light .fm-sidebar {
+    background-color: rgba(236, 238, 245, 0.98);
+    border-right: 1px solid rgba(20, 20, 28, 0.08);
+}
+
+.fm-menu-root.fm-light .fm-main-area {
+    background-color: rgba(250, 250, 254, 0.98);
+}
+
+.fm-menu-root.fm-light .fm-username,
+.fm-menu-root.fm-light .fm-side-btn,
+.fm-menu-root.fm-light .fm-cat-btn,
+.fm-menu-root.fm-light .fm-app-title {
+    color: #18181f;
+}
+
+.fm-menu-root.fm-light .fm-app-desc {
+    color: rgba(24, 24, 31, 0.62);
+}
+
+.fm-menu-root.fm-light .fm-divider {
+    background-color: rgba(20, 20, 28, 0.10);
+}
+
+.fm-menu-root.fm-light .fm-side-btn:hover,
+.fm-menu-root.fm-light .fm-cat-btn:hover,
+.fm-menu-root.fm-light .fm-app-btn:hover {
+    background-color: rgba(20, 20, 28, 0.08);
+    color: #101015;
+}
+
+.fm-menu-root.fm-light .fm-cat-btn-active,
+.fm-menu-root.fm-light .fm-cat-btn-active:hover {
+    background-color: #e2231a;
+    color: #ffffff;
+}
+
+.fm-menu-root.fm-light .fm-power-btn {
+    background-color: rgba(20, 20, 28, 0.09);
+    color: #18181f;
+}
+
+.fm-menu-root.fm-light .fm-power-btn:hover {
+    background-color: rgba(20, 20, 28, 0.16);
+}
+
+.fm-menu-root.fm-light .fm-power-shutdown {
+    background-color: #e2231a;
+    color: #ffffff;
+}
+
+.fm-menu-root.fm-light .fm-search-entry {
+    background-color: rgba(255, 255, 255, 0.96);
+    border: 1px solid rgba(20, 20, 28, 0.18);
+    color: #18181f;
+    caret-color: #18181f;
+    selection-background-color: #e2231a;
+}
+
+.fm-menu-root.fm-light .fm-search-entry:focus {
+    border: 1px solid #e2231a;
 }

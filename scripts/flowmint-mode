@@ -13,7 +13,7 @@ BLUR_UUID = "BlurCinnamon@klangman"
 
 def pick_icon_theme(preferred: str, fallback: str) -> str:
     home = pathlib.Path.home()
-    for candidate in ("FlowMint", preferred):
+    for candidate in (preferred, "FlowMint"):
         for base in (home / ".icons", home / ".local/share/icons", pathlib.Path("/usr/share/icons")):
             if (base / candidate).is_dir():
                 return candidate
@@ -25,14 +25,14 @@ THEMES = {
         "cinnamon": "FlowMint-Dark",
         "gtk": "Mint-Y-Dark-Red",
         "wm": "Mint-Y-Dark-Red",
-        "icon": pick_icon_theme("Tela-circle-blue-dark", "ePapirus-Dark"),
+        "icon": pick_icon_theme("FlowMint", "ePapirus-Dark"),
         "color_scheme": "prefer-dark",
     },
     "light": {
         "cinnamon": "FlowMint-Light",
         "gtk": "Mint-Y-Red",
         "wm": "Mint-Y-Red",
-        "icon": pick_icon_theme("Tela-circle-blue-light", "ePapirus"),
+        "icon": pick_icon_theme("FlowMint-Light", "ePapirus"),
         "color_scheme": "prefer-light",
     },
 }

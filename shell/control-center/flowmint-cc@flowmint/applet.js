@@ -78,14 +78,10 @@ function safeSettings(schemaId) {
 class FlowMintControlCenter extends Applet.IconApplet {
     constructor(metadata, orientation, panelHeight, instanceId) {
         super(orientation, panelHeight, instanceId);
-        const customIcon = `${metadata.path}/icon.svg`;
-        if (GLib.file_test(customIcon, GLib.FileTest.EXISTS)) {
-            this.set_applet_icon_path(customIcon);
-            this._applet_icon.set_style("icon-size: 16px;");
-        } else {
-            this.set_applet_icon_symbolic_name("preferences-system-symbolic");
-            this._applet_icon.set_style("color: #f4f4f7; icon-size: 15px;");
-        }
+        this._iconDark = `${metadata.path}/icon.svg`;
+        this._iconLight = `${metadata.path}/icon-light.svg`;
+        this._themeSettings = safeSettings("org.cinnamon.theme");
+        this._applyPanelIcon();
         this.set_applet_tooltip("FlowMint Control Center");
 
         this.menuManager = new PopupMenu.PopupMenuManager(this);
@@ -97,8 +93,13 @@ class FlowMintControlCenter extends Applet.IconApplet {
         const home = GLib.get_home_dir();
         this._modeBin = `${home}/.local/bin/flowmint-mode`;
         this._settingsBin = `${home}/.local/bin/flowmint-settings`;
-        this._themeSettings = safeSettings("org.cinnamon.theme");
         this._cinnamonSettings = safeSettings("org.cinnamon");
+        if (this._themeSettings) {
+            this._themeSettings.connect("changed::name", () => {
+                this._applyPanelIcon();
+                this._refreshThemeAndSaver();
+            });
+        }
         this._colorSettings = safeSettings("org.cinnamon.settings-daemon.plugins.color");
         this._notifSettings = safeSettings("org.cinnamon.desktop.notifications");
 
@@ -128,6 +129,17 @@ class FlowMintControlCenter extends Applet.IconApplet {
                 this._refreshState();
             }
         });
+    }
+
+    _applyPanelIcon() {
+        const isLight = this._themeSettings && this._themeSettings.get_string("name") === "FlowMint-Light";
+        const iconPath = (isLight && GLib.file_test(this._iconLight, GLib.FileTest.EXISTS)) ? this._iconLight : this._iconDark;
+        if (GLib.file_test(iconPath, GLib.FileTest.EXISTS)) {
+            this.set_applet_icon_path(iconPath);
+            this._applet_icon.set_style("icon-size: 16px;");
+        } else {
+            this.set_applet_icon_symbolic_name("preferences-system-symbolic");
+        }
     }
 
     on_applet_clicked() {
