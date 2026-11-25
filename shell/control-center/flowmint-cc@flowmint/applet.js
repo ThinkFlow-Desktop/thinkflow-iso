@@ -1,11 +1,12 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* FlowMint F3 Control Center — Ubuntu Quick Settings layout with FlowMint red-glass style (100% async) */
+/* FlowMint F3 Control Center — Ubuntu Quick Settings layout, inline drawers, real-time sliders, 0-lag sysfs reads */
 
 const Applet = imports.ui.applet;
 const Clutter = imports.gi.Clutter;
 const Gio = imports.gi.Gio;
 const GLib = imports.gi.GLib;
 const Main = imports.ui.main;
+const Pango = imports.gi.Pango;
 const PopupMenu = imports.ui.popupMenu;
 const Slider = imports.ui.slider;
 const St = imports.gi.St;
@@ -18,6 +19,31 @@ const POWER_DBUS_BASE = [
     "--object-path", "/org/cinnamon/SettingsDaemon/Power",
     "--method",
 ];
+
+function readTextFile(path) {
+    try {
+        const [ok, bytes] = GLib.file_get_contents(path);
+        if (!ok) return "";
+        return imports.byteArray.toString(bytes).trim();
+    } catch (_e) {
+        return "";
+    }
+}
+
+function findFirstSysDir(base, prefix) {
+    try {
+        const dir = Gio.File.new_for_path(base);
+        const en = dir.enumerate_children("standard::name", Gio.FileQueryInfoFlags.NONE, null);
+        let info;
+        while ((info = en.next_file(null)) !== null) {
+            const name = info.get_name();
+            if (!prefix || name.startsWith(prefix)) {
+                return `${base}/${name}`;
+            }
+        }
+    } catch (_e) {}
+    return null;
+}
 
 function runAsync(argv, callback) {
     try {
@@ -75,17 +101,30 @@ class FlowMintControlCenter extends Applet.IconApplet {
         this._colorSettings = safeSettings("org.cinnamon.settings-daemon.plugins.color");
         this._notifSettings = safeSettings("org.cinnamon.desktop.notifications");
 
+        this._batDir = findFirstSysDir("/sys/class/power_supply", "BAT");
+        this._briDir = findFirstSysDir("/sys/class/backlight", "");
+
         this._wifiOn = false;
         this._btOn = false;
         this._muted = false;
         this._syncingSliders = false;
-        this._volDebounce = 0;
-        this._briDebounce = 0;
+        this._activeDrawer = null; // "wifi" | "bt" | null
+
+        // Leading-edge throttle state for real-time slider dragging
+        this._volLastMs = 0;
+        this._volTrailId = 0;
+        this._volPendingPct = null;
+        this._briLastMs = 0;
+        this._briTrailId = 0;
+        this._briPendingPct = null;
 
         this._buildUi();
 
         this.menu.connect("open-state-changed", (_m, isOpen) => {
-            if (isOpen) this._refreshState();
+            if (isOpen) {
+                this._closeDrawer();
+                this._refreshState();
+            }
         });
     }
 
@@ -100,7 +139,7 @@ class FlowMintControlCenter extends Applet.IconApplet {
         const root = new St.BoxLayout({ style_class: "fm-cc-root", vertical: true });
         section.actor.add_actor(root);
 
-        // 1. Ubuntu-style Top Utility Header: Battery pill (left) + circular actions (right)
+        // 1. Top Utility Header: Battery pill (left) + circular buttons (right)
         const topBar = new St.BoxLayout({ style_class: "fm-cc-topbar", vertical: false });
 
         this._batBtn = new St.Button({
@@ -120,30 +159,29 @@ class FlowMintControlCenter extends Applet.IconApplet {
             Util.spawn([this._settingsBin, "system"]);
         });
         topBar.add(this._batBtn);
-
         topBar.add(new St.Bin(), { expand: true });
 
         const topBtns = new St.BoxLayout({ style_class: "fm-cc-top-actions", vertical: false });
-        topBtns.add(this._makeCircleBtn("camera-photo-symbolic", "Tangkapan Layar", () => {
+        topBtns.add(this._makeCircleBtn("camera-photo-symbolic", () => {
             this.menu.close();
             Util.spawn(["gnome-screenshot", "-i"]);
         }));
-        topBtns.add(this._makeCircleBtn("emblem-system-symbolic", "FlowMint Settings", () => {
+        topBtns.add(this._makeCircleBtn("emblem-system-symbolic", () => {
             this.menu.close();
             Util.spawn([this._settingsBin]);
         }));
-        topBtns.add(this._makeCircleBtn("system-lock-screen-symbolic", "Kunci Layar", () => {
+        topBtns.add(this._makeCircleBtn("system-lock-screen-symbolic", () => {
             this.menu.close();
             Util.spawnCommandLine("cinnamon-screensaver-command -l");
         }));
-        topBtns.add(this._makeCircleBtn("system-shutdown-symbolic", "Daya", () => {
+        topBtns.add(this._makeCircleBtn("system-shutdown-symbolic", () => {
             this.menu.close();
             Util.spawnCommandLine("cinnamon-session-quit --power-off");
         }, "fm-cc-circle-power"));
         topBar.add(topBtns);
         root.add(topBar);
 
-        // 2. Ubuntu-style Sliders: Volume + Brightness
+        // 2. Real-time Sliders: Volume + Brightness (with live percentage)
         const slidersBox = new St.BoxLayout({ style_class: "fm-cc-sliders", vertical: true });
 
         const volRow = new St.BoxLayout({ style_class: "fm-cc-slider-row", vertical: false });
@@ -160,10 +198,11 @@ class FlowMintControlCenter extends Applet.IconApplet {
         });
         this._volSlider = new Slider.Slider(0.5);
         this._volSlider.actor.add_style_class_name("fm-cc-slider");
+        this._volSlider.actor.set_x_expand(true);
         this._volSlider.connect("value-changed", (_s, val) => this._onVolSliderChanged(val));
         this._volPctLbl = new St.Label({ text: "--%", style_class: "fm-cc-slider-pct", y_align: Clutter.ActorAlign.CENTER });
         volRow.add(volMuteBtn, { y_align: St.Align.MIDDLE });
-        volRow.add(this._volSlider.actor, { expand: true, y_align: St.Align.MIDDLE });
+        volRow.add(this._volSlider.actor, { expand: true, x_fill: true, y_align: St.Align.MIDDLE });
         volRow.add(this._volPctLbl, { y_align: St.Align.MIDDLE });
         slidersBox.add(volRow);
 
@@ -174,39 +213,52 @@ class FlowMintControlCenter extends Applet.IconApplet {
         });
         this._briSlider = new Slider.Slider(0.5);
         this._briSlider.actor.add_style_class_name("fm-cc-slider");
+        this._briSlider.actor.set_x_expand(true);
         this._briSlider.connect("value-changed", (_s, val) => this._onBriSliderChanged(val));
         this._briPctLbl = new St.Label({ text: "--%", style_class: "fm-cc-slider-pct", y_align: Clutter.ActorAlign.CENTER });
         briRow.add(briIconWrap, { y_align: St.Align.MIDDLE });
-        briRow.add(this._briSlider.actor, { expand: true, y_align: St.Align.MIDDLE });
+        briRow.add(this._briSlider.actor, { expand: true, x_fill: true, y_align: St.Align.MIDDLE });
         briRow.add(this._briPctLbl, { y_align: St.Align.MIDDLE });
         slidersBox.add(briRow);
 
         root.add(slidersBox);
 
-        // 3. Ubuntu-style 2x3 Quick Toggle Pills
+        // 3. Homogeneous 2x3 Quick Toggle Pills + Inline Dropdown Drawer
         const row1 = new St.BoxLayout({ style_class: "fm-cc-grid-row", vertical: false });
         this._wifiTile = this._makeSplitPill(
             "network-wireless-symbolic", "Wi-Fi", "...",
             () => {
                 const target = this._wifiOn ? "off" : "on";
                 this._wifiOn = !this._wifiOn;
-                this._setPillActive(this._wifiTile, this._wifiOn, this._wifiOn ? "Menghubungkan..." : "Nonaktif");
-                runAsync(["/usr/bin/nmcli", "radio", "wifi", target], () => this._refreshWifi());
+                this._setPillActive(this._wifiTile, this._wifiOn, this._wifiOn ? "Aktif" : "Nonaktif");
+                runAsync(["/usr/bin/nmcli", "radio", "wifi", target], () => {
+                    this._refreshWifi();
+                    if (this._activeDrawer === "wifi") this._populateWifiDrawer();
+                });
             },
-            () => {
-                this.menu.close();
-                Util.spawn([this._settingsBin, "network"]);
-            }
+            () => this._toggleDrawer("wifi")
         );
-        this._btTile = this._makePill("bluetooth-active-symbolic", "Bluetooth", "...", () => {
-            const action = this._btOn ? "block" : "unblock";
-            this._btOn = !this._btOn;
-            this._setPillActive(this._btTile, this._btOn, this._btOn ? "Aktif" : "Nonaktif");
-            runAsync(["/usr/sbin/rfkill", action, "bluetooth"], () => this._refreshBluetooth());
-        });
-        row1.add(this._wifiTile.wrap, { expand: true });
-        row1.add(this._btTile.wrap, { expand: true });
+        this._btTile = this._makeSplitPill(
+            "bluetooth-active-symbolic", "Bluetooth", "...",
+            () => {
+                const action = this._btOn ? "block" : "unblock";
+                this._btOn = !this._btOn;
+                this._setPillActive(this._btTile, this._btOn, this._btOn ? "Aktif" : "Nonaktif");
+                runAsync(["/usr/sbin/rfkill", action, "bluetooth"], () => {
+                    this._refreshBluetooth();
+                    if (this._activeDrawer === "bt") this._populateBtDrawer();
+                });
+            },
+            () => this._toggleDrawer("bt")
+        );
+        row1.add(this._wifiTile.wrap, { expand: true, x_fill: true });
+        row1.add(this._btTile.wrap, { expand: true, x_fill: true });
         root.add(row1);
+
+        // Inline Drawer (appears right below Row 1 like Ubuntu Quick Settings)
+        this._drawerBox = new St.BoxLayout({ style_class: "fm-cc-drawer", vertical: true });
+        this._drawerBox.hide();
+        root.add(this._drawerBox);
 
         const row2 = new St.BoxLayout({ style_class: "fm-cc-grid-row", vertical: false });
         this._nightTile = this._makePill("weather-clear-night-symbolic", "Cahaya Malam", "Mati", () => {
@@ -218,8 +270,8 @@ class FlowMintControlCenter extends Applet.IconApplet {
         this._themeTile = this._makePill("preferences-desktop-theme-symbolic", "Mode Gelap", "FlowMint Dark", () => {
             runAsync([this._modeBin, "toggle"], () => this._refreshThemeAndSaver());
         });
-        row2.add(this._nightTile.wrap, { expand: true });
-        row2.add(this._themeTile.wrap, { expand: true });
+        row2.add(this._nightTile.wrap, { expand: true, x_fill: true });
+        row2.add(this._themeTile.wrap, { expand: true, x_fill: true });
         root.add(row2);
 
         const row3 = new St.BoxLayout({ style_class: "fm-cc-grid-row", vertical: false });
@@ -232,11 +284,11 @@ class FlowMintControlCenter extends Applet.IconApplet {
             this._notifSettings.set_boolean("display-notifications", !curDisp);
             this._refreshNightAndDnd();
         });
-        row3.add(this._saverTile.wrap, { expand: true });
-        row3.add(this._dndTile.wrap, { expand: true });
+        row3.add(this._saverTile.wrap, { expand: true, x_fill: true });
+        row3.add(this._dndTile.wrap, { expand: true, x_fill: true });
         root.add(row3);
 
-        // 4. Compact Virtual Desktop strip
+        // 4. Compact Workspace Strip
         const wsBar = new St.BoxLayout({ style_class: "fm-cc-ws-bar", vertical: false });
         wsBar.add(new St.Label({ text: "Ruang Kerja", style_class: "fm-cc-ws-label", y_align: Clutter.ActorAlign.CENTER }));
         this._wsRow = new St.BoxLayout({ style_class: "fm-cc-ws-row", vertical: false });
@@ -244,7 +296,7 @@ class FlowMintControlCenter extends Applet.IconApplet {
         root.add(wsBar);
     }
 
-    _makeCircleBtn(iconName, _tooltip, onClick, extraClass) {
+    _makeCircleBtn(iconName, onClick, extraClass) {
         const btn = new St.Button({
             style_class: extraClass ? `fm-cc-circle-btn ${extraClass}` : "fm-cc-circle-btn",
             reactive: true,
@@ -256,6 +308,12 @@ class FlowMintControlCenter extends Applet.IconApplet {
         return btn;
     }
 
+    _makeEllipsizedLabel(text, styleClass) {
+        const lbl = new St.Label({ text, style_class: styleClass });
+        lbl.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        return lbl;
+    }
+
     _makePill(iconName, title, sub, onClick) {
         const btn = new St.Button({
             style_class: "fm-cc-pill",
@@ -265,11 +323,11 @@ class FlowMintControlCenter extends Applet.IconApplet {
             can_focus: true,
             track_hover: true,
         });
-        const row = new St.BoxLayout({ vertical: false, style: "spacing: 9px;" });
-        const icon = new St.Icon({ icon_name: iconName, icon_size: 17 });
+        const row = new St.BoxLayout({ vertical: false, style: "spacing: 8px;" });
+        const icon = new St.Icon({ icon_name: iconName, icon_size: 16 });
         const col = new St.BoxLayout({ vertical: true, y_align: Clutter.ActorAlign.CENTER });
-        const titleLbl = new St.Label({ text: title, style_class: "fm-cc-pill-title" });
-        const subLbl = new St.Label({ text: sub, style_class: "fm-cc-pill-sub" });
+        const titleLbl = this._makeEllipsizedLabel(title, "fm-cc-pill-title");
+        const subLbl = this._makeEllipsizedLabel(sub, "fm-cc-pill-sub");
         col.add(titleLbl);
         col.add(subLbl);
         row.add(icon, { y_align: St.Align.MIDDLE });
@@ -279,7 +337,7 @@ class FlowMintControlCenter extends Applet.IconApplet {
         return { wrap: btn, target: btn, titleLbl, subLbl };
     }
 
-    _makeSplitPill(iconName, title, sub, onToggle, onOpenDetails) {
+    _makeSplitPill(iconName, title, sub, onToggle, onOpenDrawer) {
         const wrap = new St.BoxLayout({ style_class: "fm-cc-pill fm-cc-split-pill", vertical: false });
         const mainBtn = new St.Button({
             style_class: "fm-cc-split-main",
@@ -290,10 +348,10 @@ class FlowMintControlCenter extends Applet.IconApplet {
             track_hover: true,
         });
         const row = new St.BoxLayout({ vertical: false, style: "spacing: 8px;" });
-        const icon = new St.Icon({ icon_name: iconName, icon_size: 17 });
+        const icon = new St.Icon({ icon_name: iconName, icon_size: 16 });
         const col = new St.BoxLayout({ vertical: true, y_align: Clutter.ActorAlign.CENTER });
-        const titleLbl = new St.Label({ text: title, style_class: "fm-cc-pill-title" });
-        const subLbl = new St.Label({ text: sub, style_class: "fm-cc-pill-sub" });
+        const titleLbl = this._makeEllipsizedLabel(title, "fm-cc-pill-title");
+        const subLbl = this._makeEllipsizedLabel(sub, "fm-cc-pill-sub");
         col.add(titleLbl);
         col.add(subLbl);
         row.add(icon, { y_align: St.Align.MIDDLE });
@@ -301,18 +359,19 @@ class FlowMintControlCenter extends Applet.IconApplet {
         mainBtn.set_child(row);
         mainBtn.connect("clicked", onToggle);
 
+        const arrowIcon = new St.Icon({ icon_name: "pan-end-symbolic", icon_size: 13 });
         const arrowBtn = new St.Button({
             style_class: "fm-cc-split-arrow",
             reactive: true,
             can_focus: true,
             track_hover: true,
-            child: new St.Icon({ icon_name: "go-next-symbolic", icon_size: 13 }),
+            child: arrowIcon,
         });
-        arrowBtn.connect("clicked", onOpenDetails);
+        arrowBtn.connect("clicked", onOpenDrawer);
 
-        wrap.add(mainBtn, { expand: true });
+        wrap.add(mainBtn, { expand: true, x_fill: true });
         wrap.add(arrowBtn);
-        return { wrap, target: wrap, titleLbl, subLbl };
+        return { wrap, target: wrap, titleLbl, subLbl, arrowIcon };
     }
 
     _setPillActive(pill, active, subText) {
@@ -324,58 +383,292 @@ class FlowMintControlCenter extends Applet.IconApplet {
         }
     }
 
+    /* ---------- Inline Drawers (Wi-Fi & Bluetooth) ---------- */
+    _closeDrawer() {
+        this._activeDrawer = null;
+        this._drawerBox.hide();
+        this._drawerBox.destroy_all_children();
+        this._wifiTile.arrowIcon.set_icon_name("pan-end-symbolic");
+        this._btTile.arrowIcon.set_icon_name("pan-end-symbolic");
+    }
+
+    _toggleDrawer(kind) {
+        if (this._activeDrawer === kind) {
+            this._closeDrawer();
+            return;
+        }
+        this._closeDrawer();
+        this._activeDrawer = kind;
+        if (kind === "wifi") {
+            this._wifiTile.arrowIcon.set_icon_name("pan-down-symbolic");
+            this._populateWifiDrawer();
+        } else {
+            this._btTile.arrowIcon.set_icon_name("pan-down-symbolic");
+            this._populateBtDrawer();
+        }
+        this._drawerBox.show();
+    }
+
+    _populateWifiDrawer() {
+        this._drawerBox.destroy_all_children();
+        const hdr = new St.BoxLayout({ style_class: "fm-cc-drawer-hdr", vertical: false });
+        hdr.add(new St.Label({ text: "Jaringan Wi-Fi", style_class: "fm-cc-drawer-title" }), { expand: true });
+        const refBtn = new St.Button({ style_class: "fm-cc-drawer-link", reactive: true, track_hover: true, label: "Pindai" });
+        refBtn.connect("clicked", () => this._populateWifiDrawer());
+        hdr.add(refBtn);
+        this._drawerBox.add(hdr);
+
+        if (!this._wifiOn) {
+            this._drawerBox.add(new St.Label({ text: "Wi-Fi sedang nonaktif.", style_class: "fm-cc-drawer-empty" }));
+            return;
+        }
+
+        const loading = new St.Label({ text: "Memuat daftar jaringan...", style_class: "fm-cc-drawer-empty" });
+        this._drawerBox.add(loading);
+
+        runAsync(["/usr/bin/nmcli", "-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "dev", "wifi", "list"], (out) => {
+            if (this._activeDrawer !== "wifi") return;
+            this._drawerBox.remove_actor(loading);
+            const seen = new Set();
+            const items = [];
+            for (const line of out.split("\n")) {
+                if (!line.trim()) continue;
+                const parts = line.split(":");
+                if (parts.length < 4) continue;
+                const inUse = parts[0] === "*";
+                const ssid = parts[1].trim();
+                const sig = parseInt(parts[2], 10) || 0;
+                const sec = parts[3] && parts[3] !== "--";
+                if (!ssid || seen.has(ssid)) continue;
+                seen.add(ssid);
+                items.push({ inUse, ssid, sig, sec });
+            }
+            items.sort((a, b) => (b.inUse - a.inUse) || (b.sig - a.sig));
+
+            if (items.length === 0) {
+                this._drawerBox.add(new St.Label({ text: "Tidak ada jaringan ditemukan.", style_class: "fm-cc-drawer-empty" }));
+            } else {
+                for (const net of items.slice(0, 6)) {
+                    const rowBtn = new St.Button({
+                        style_class: net.inUse ? "fm-cc-drawer-item fm-cc-drawer-item-active" : "fm-cc-drawer-item",
+                        x_align: St.Align.START,
+                        x_fill: true,
+                        reactive: true,
+                        track_hover: true,
+                    });
+                    const r = new St.BoxLayout({ vertical: false, style: "spacing: 8px;" });
+                    r.add(new St.Icon({ icon_name: "network-wireless-symbolic", icon_size: 14 }), { y_align: St.Align.MIDDLE });
+                    const nameLbl = this._makeEllipsizedLabel(net.ssid, "fm-cc-drawer-item-name");
+                    r.add(nameLbl, { expand: true, y_align: St.Align.MIDDLE });
+                    const meta = net.inUse ? "Terhubung" : `${net.sig}%${net.sec ? " 🔒" : ""}`;
+                    r.add(new St.Label({ text: meta, style_class: "fm-cc-drawer-item-meta" }), { y_align: St.Align.MIDDLE });
+                    rowBtn.set_child(r);
+                    rowBtn.connect("clicked", () => {
+                        if (net.inUse) {
+                            runAsync(["/usr/bin/nmcli", "connection", "down", net.ssid], () => {
+                                this._refreshWifi();
+                                this._populateWifiDrawer();
+                            });
+                        } else {
+                            this._setPillActive(this._wifiTile, true, "Menghubungkan...");
+                            runAsync(["/usr/bin/nmcli", "dev", "wifi", "connect", net.ssid], () => {
+                                this._refreshWifi();
+                                this._populateWifiDrawer();
+                            });
+                        }
+                    });
+                    this._drawerBox.add(rowBtn);
+                }
+            }
+
+            const footBtn = new St.Button({
+                style_class: "fm-cc-drawer-footer",
+                reactive: true,
+                track_hover: true,
+                label: "Semua Pengaturan Wi-Fi...",
+            });
+            footBtn.connect("clicked", () => {
+                this.menu.close();
+                Util.spawn([this._settingsBin, "network"]);
+            });
+            this._drawerBox.add(footBtn);
+        });
+    }
+
+    _populateBtDrawer() {
+        this._drawerBox.destroy_all_children();
+        const hdr = new St.BoxLayout({ style_class: "fm-cc-drawer-hdr", vertical: false });
+        hdr.add(new St.Label({ text: "Perangkat Bluetooth", style_class: "fm-cc-drawer-title" }), { expand: true });
+        this._drawerBox.add(hdr);
+
+        if (!this._btOn) {
+            this._drawerBox.add(new St.Label({ text: "Bluetooth sedang nonaktif.", style_class: "fm-cc-drawer-empty" }));
+            return;
+        }
+
+        const loading = new St.Label({ text: "Memuat perangkat...", style_class: "fm-cc-drawer-empty" });
+        this._drawerBox.add(loading);
+
+        runAsync(["/usr/bin/bluetoothctl", "devices"], (out) => {
+            if (this._activeDrawer !== "bt") return;
+            this._drawerBox.remove_actor(loading);
+            const lines = out.split("\n").filter((l) => l.startsWith("Device "));
+            if (lines.length === 0) {
+                this._drawerBox.add(new St.Label({ text: "Belum ada perangkat tersimpan.", style_class: "fm-cc-drawer-empty" }));
+            } else {
+                for (const ln of lines.slice(0, 5)) {
+                    const m = ln.match(/^Device\s+(\S+)\s+(.+)$/);
+                    if (!m) continue;
+                    const [, mac, name] = m;
+                    const rowBtn = new St.Button({
+                        style_class: "fm-cc-drawer-item",
+                        x_align: St.Align.START,
+                        x_fill: true,
+                        reactive: true,
+                        track_hover: true,
+                    });
+                    const r = new St.BoxLayout({ vertical: false, style: "spacing: 8px;" });
+                    r.add(new St.Icon({ icon_name: "bluetooth-active-symbolic", icon_size: 14 }), { y_align: St.Align.MIDDLE });
+                    r.add(this._makeEllipsizedLabel(name, "fm-cc-drawer-item-name"), { expand: true, y_align: St.Align.MIDDLE });
+                    r.add(new St.Label({ text: "Hubungkan", style_class: "fm-cc-drawer-item-meta" }), { y_align: St.Align.MIDDLE });
+                    rowBtn.set_child(r);
+                    rowBtn.connect("clicked", () => {
+                        runAsync(["/usr/bin/bluetoothctl", "connect", mac], () => this._refreshBluetooth());
+                    });
+                    this._drawerBox.add(rowBtn);
+                }
+            }
+            const footBtn = new St.Button({
+                style_class: "fm-cc-drawer-footer",
+                reactive: true,
+                track_hover: true,
+                label: "Kelola Bluetooth...",
+            });
+            footBtn.connect("clicked", () => {
+                this.menu.close();
+                Util.spawn(["blueman-manager"]);
+            });
+            this._drawerBox.add(footBtn);
+        });
+    }
+
+    /* ---------- Real-Time Leading-Edge Throttled Sliders ---------- */
+    _applyVolumeNow(pct) {
+        this._volLastMs = GLib.get_monotonic_time() / 1000;
+        runAsync(["/usr/bin/pactl", "set-sink-volume", "@DEFAULT_SINK@", `${pct}%`]);
+    }
+
     _onVolSliderChanged(val) {
         if (this._syncingSliders) return;
         const pct = Math.round(Math.max(0, Math.min(1, val)) * 100);
         this._volPctLbl.set_text(`${pct}%`);
-        if (this._volDebounce) GLib.source_remove(this._volDebounce);
-        this._volDebounce = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 55, () => {
-            this._volDebounce = 0;
-            runAsync(["/usr/bin/pactl", "set-sink-volume", "@DEFAULT_SINK@", `${pct}%`]);
-            return false;
-        });
+        this._volIcon.set_icon_name(
+            pct === 0 ? "audio-volume-muted-symbolic" : pct < 40 ? "audio-volume-low-symbolic" : pct < 75 ? "audio-volume-medium-symbolic" : "audio-volume-high-symbolic"
+        );
+        this._volPendingPct = pct;
+
+        const nowMs = GLib.get_monotonic_time() / 1000;
+        if (nowMs - this._volLastMs >= 45) {
+            this._applyVolumeNow(pct);
+            this._volPendingPct = null;
+        }
+        if (!this._volTrailId) {
+            this._volTrailId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 55, () => {
+                this._volTrailId = 0;
+                if (this._volPendingPct !== null) {
+                    const p = this._volPendingPct;
+                    this._volPendingPct = null;
+                    this._applyVolumeNow(p);
+                }
+                return false;
+            });
+        }
+    }
+
+    _applyBrightnessNow(pct) {
+        this._briLastMs = GLib.get_monotonic_time() / 1000;
+        runAsync([...POWER_DBUS_BASE, "org.cinnamon.SettingsDaemon.Power.Screen.SetPercentage", `${pct}`]);
     }
 
     _onBriSliderChanged(val) {
         if (this._syncingSliders) return;
         const pct = Math.max(5, Math.round(Math.max(0, Math.min(1, val)) * 100));
         this._briPctLbl.set_text(`${pct}%`);
-        if (this._briDebounce) GLib.source_remove(this._briDebounce);
-        this._briDebounce = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 65, () => {
-            this._briDebounce = 0;
-            runAsync([...POWER_DBUS_BASE, "org.cinnamon.SettingsDaemon.Power.Screen.SetPercentage", `${pct}`]);
-            return false;
-        });
+        this._briPendingPct = pct;
+
+        const nowMs = GLib.get_monotonic_time() / 1000;
+        if (nowMs - this._briLastMs >= 55) {
+            this._applyBrightnessNow(pct);
+            this._briPendingPct = null;
+        }
+        if (!this._briTrailId) {
+            this._briTrailId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 65, () => {
+                this._briTrailId = 0;
+                if (this._briPendingPct !== null) {
+                    const p = this._briPendingPct;
+                    this._briPendingPct = null;
+                    this._applyBrightnessNow(p);
+                }
+                return false;
+            });
+        }
     }
 
+    /* ---------- Fast State Refresh (Sysfs + Gio.Settings + Async) ---------- */
     _refreshState() {
-        this._refreshBattery();
+        this._refreshBatteryFast();
+        this._refreshBrightnessFast();
         this._refreshThemeAndSaver();
         this._refreshNightAndDnd();
         this._refreshWorkspaces();
         this._refreshWifi();
         this._refreshBluetooth();
         this._refreshVolume();
-        this._refreshBrightness();
     }
 
-    _refreshBattery() {
-        runAsync(["/bin/bash", "-c", "for b in /sys/class/power_supply/BAT*; do [ -r \"$b/capacity\" ] && echo \"$(cat \"$b/capacity\")|$(cat \"$b/status\" 2>/dev/null)\" && break; done"], (out) => {
-            if (!out || !out.includes("|")) {
-                this._batLbl.set_text("AC");
-                this._batIcon.set_icon_name("ac-adapter-symbolic");
+    _refreshBatteryFast() {
+        if (!this._batDir) {
+            this._batLbl.set_text("AC");
+            this._batIcon.set_icon_name("ac-adapter-symbolic");
+            return;
+        }
+        const cap = parseInt(readTextFile(`${this._batDir}/capacity`), 10);
+        const status = readTextFile(`${this._batDir}/status`).toLowerCase();
+        if (isNaN(cap)) {
+            this._batLbl.set_text("AC");
+            return;
+        }
+        const charging = status.includes("charg");
+        this._batLbl.set_text(`${cap}%`);
+        let icon = "battery-full-symbolic";
+        if (charging) icon = "battery-good-charging-symbolic";
+        else if (cap <= 15) icon = "battery-caution-symbolic";
+        else if (cap <= 35) icon = "battery-low-symbolic";
+        else if (cap <= 75) icon = "battery-good-symbolic";
+        this._batIcon.set_icon_name(icon);
+    }
+
+    _refreshBrightnessFast() {
+        if (this._briDir) {
+            const cur = parseInt(readTextFile(`${this._briDir}/brightness`), 10);
+            const max = parseInt(readTextFile(`${this._briDir}/max_brightness`), 10);
+            if (!isNaN(cur) && max > 0) {
+                const num = Math.max(0, Math.min(100, Math.round((cur / max) * 100)));
+                this._syncingSliders = true;
+                this._briSlider.setValue(num / 100);
+                this._syncingSliders = false;
+                this._briPctLbl.set_text(`${num}%`);
                 return;
             }
-            const [capRaw, status] = out.split("|");
-            const cap = parseInt(capRaw, 10) || 0;
-            const charging = (status || "").toLowerCase().includes("charg");
-            this._batLbl.set_text(`${cap}%`);
-            let icon = "battery-full-symbolic";
-            if (charging) icon = "battery-good-charging-symbolic";
-            else if (cap <= 15) icon = "battery-caution-symbolic";
-            else if (cap <= 35) icon = "battery-low-symbolic";
-            else if (cap <= 75) icon = "battery-good-symbolic";
-            this._batIcon.set_icon_name(icon);
+        }
+        runAsync([...POWER_DBUS_BASE, "org.cinnamon.SettingsDaemon.Power.Screen.GetPercentage"], (out) => {
+            const match = out.match(/(\d+)/);
+            if (!match) return;
+            const num = Math.max(0, Math.min(100, parseInt(match[1], 10)));
+            this._syncingSliders = true;
+            this._briSlider.setValue(num / 100);
+            this._syncingSliders = false;
+            this._briPctLbl.set_text(`${num}%`);
         });
     }
 
@@ -415,7 +708,7 @@ class FlowMintControlCenter extends Applet.IconApplet {
             runAsync(["/usr/bin/nmcli", "-t", "-f", "ACTIVE,SSID", "dev", "wifi"], (listOut) => {
                 const line = listOut.split("\n").find((l) => l.startsWith("yes:") || l.startsWith("ya:"));
                 const ssid = line ? line.slice(line.indexOf(":") + 1).trim() : "";
-                this._setPillActive(this._wifiTile, true, ssid ? ssid.slice(0, 14) : "Aktif");
+                this._setPillActive(this._wifiTile, true, ssid || "Aktif");
             });
         });
     }
@@ -453,18 +746,6 @@ class FlowMintControlCenter extends Applet.IconApplet {
                                 : "audio-volume-high-symbolic"
                 );
             });
-        });
-    }
-
-    _refreshBrightness() {
-        runAsync([...POWER_DBUS_BASE, "org.cinnamon.SettingsDaemon.Power.Screen.GetPercentage"], (out) => {
-            const match = out.match(/(\d+)/);
-            if (!match) return;
-            const num = Math.max(0, Math.min(100, parseInt(match[1], 10)));
-            this._syncingSliders = true;
-            this._briSlider.setValue(num / 100);
-            this._syncingSliders = false;
-            this._briPctLbl.set_text(`${num}%`);
         });
     }
 

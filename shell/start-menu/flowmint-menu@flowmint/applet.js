@@ -58,8 +58,11 @@ class FlowMintMenuApplet extends Applet.TextIconApplet {
 
         this.menu.connect("open-state-changed", (_menu, isOpen) => {
             if (isOpen) {
-                this._searchEntry.set_text("");
-                this._renderCategory(this._activeCategory);
+                const hadQuery = (this._searchEntry.get_text() || "").length > 0;
+                if (hadQuery) {
+                    this._searchEntry.set_text("");
+                    this._renderCategory(this._activeCategory);
+                }
                 global.stage.set_key_focus(this._searchEntry);
             }
         });

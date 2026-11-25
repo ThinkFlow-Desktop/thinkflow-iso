@@ -45,33 +45,62 @@ stage {
     color: #ffffff;
 }
 
-/* Window list / dock icons — compact clean glass pill, no heavy colored box */
+/* Window list / dock icons — Windows 11 full-pill distinction (running vs focused) + FlowMint accent */
 .grouped-window-list-item-box,
 .window-list-item-box {
     background-color: transparent;
-    border-radius: 6px;
-    margin: 1px 4px;
-    padding: 0 4px;
-    transition-duration: 140ms;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    margin: 1px 3px;
+    padding: 0 5px;
+    transition-duration: 90ms;
 }
 
 .grouped-window-list-item-box:hover,
 .window-list-item-box:hover {
-    background-color: rgba(255, 255, 255, 0.11);
+    background-color: rgba(255, 255, 255, 0.14);
+    border-color: rgba(255, 255, 255, 0.14);
 }
 
 .grouped-window-list-item-box:active,
 .grouped-window-list-item-box:checked,
 .window-list-item-box:active,
 .window-list-item-box:checked {
-    background-color: transparent;
-    box-shadow: inset 0 -2px 0 0 rgba(255, 255, 255, 0.50);
+    background-color: rgba(255, 255, 255, 0.10);
+    border-color: rgba(255, 255, 255, 0.14);
+    box-shadow: inset 0 -2px 0 0 rgba(255, 255, 255, 0.55);
 }
 
 .grouped-window-list-item-box:focus,
 .window-list-item-box:focus {
-    background-color: rgba(255, 255, 255, 0.13);
-    box-shadow: inset 0 -2px 0 0 #e60012;
+    background-color: rgba(255, 255, 255, 0.24);
+    border-color: rgba(255, 255, 255, 0.30);
+    box-shadow: inset 0 -2px 0 0 #e2231a;
+}
+
+.grouped-window-list-item-box:focus:hover,
+.window-list-item-box:focus:hover {
+    background-color: rgba(255, 255, 255, 0.29);
+}
+
+.grouped-window-list-thumbnail-menu {
+    background-color: rgba(20, 20, 26, 0.94);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 12px;
+    padding: 6px;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+}
+
+.grouped-window-list-thumbnail-menu .item-box {
+    border-radius: 9px;
+    padding: 6px;
+    border: 1px solid transparent;
+}
+
+.grouped-window-list-thumbnail-menu .item-box:outlined,
+.grouped-window-list-thumbnail-menu .item-box:selected {
+    background-color: rgba(255, 255, 255, 0.10);
+    border-color: rgba(226, 35, 26, 0.70);
 }
 
 /* Redesigned Glass Menu — rounded floating card layout */
@@ -219,8 +248,62 @@ stage {
 /* Tooltips */
 #Tooltip {
     background-color: rgba(14, 14, 18, 0.92);
-    border: 1px solid rgba(230, 0, 18, 0.55);
+    border: 1px solid rgba(226, 35, 26, 0.55);
     border-radius: 7px;
     color: #ffffff;
     padding: 4px 8px;
+}
+
+/* Unified FlowMint styling for desktop applets (Calendar, Notifications, Keyboard, Battery, Sliders) */
+.calendar {
+    padding: 4px 8px;
+    spacing-rows: 2px;
+    spacing-columns: 2px;
+}
+
+.calendar-month-label {
+    font-weight: bold;
+    color: #f4f4f7;
+    padding: 4px 0;
+}
+
+.calendar-day-base {
+    border-radius: 8px;
+    padding: 4px 6px;
+    color: #e4e4ec;
+}
+
+.calendar-day-base:hover {
+    background-color: rgba(255, 255, 255, 0.12);
+}
+
+.calendar-today,
+.calendar-today:selected {
+    background-color: #e2231a;
+    color: #ffffff;
+    font-weight: bold;
+}
+
+.datemenu-date-label {
+    font-size: 11pt;
+    font-weight: bold;
+    color: #f4f4f7;
+    padding-bottom: 6px;
+}
+
+.popup-slider-menu-item,
+.slider {
+    height: 16px;
+    -slider-height: 4px;
+    -slider-background-color: rgba(255, 255, 255, 0.18);
+    -slider-active-background-color: #e2231a;
+    -slider-border-width: 0px;
+    -slider-handle-radius: 6px;
+    color: #ffffff;
+}
+
+.applet-label {
+    font-weight: bold;
+    font-size: 8.6pt;
+    padding: 0 2px;
 }

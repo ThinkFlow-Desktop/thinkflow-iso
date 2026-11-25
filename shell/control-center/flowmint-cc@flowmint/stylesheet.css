@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* FlowMint F3 Control Center — Ubuntu Quick Settings layout + FlowMint red-glass aesthetic (1366x768) */
+/* FlowMint F3 Control Center — Clean Ubuntu Quick Settings layout + FlowMint red-glass aesthetic */
 
 .menu.fm-cc-shell,
 .menu.fm-cc-shell.menu-top,
@@ -19,12 +19,12 @@
 }
 
 .fm-cc-root {
-    width: 344px;
+    width: 356px;
     margin: 6px;
-    padding: 15px;
-    spacing: 11px;
+    padding: 16px;
+    spacing: 10px;
     border-radius: 18px;
-    background-color: rgba(20, 20, 26, 0.94);
+    background-color: rgba(20, 20, 26, 0.95);
     border: 1px solid rgba(255, 255, 255, 0.13);
     box-shadow: 0 12px 32px rgba(0, 0, 0, 0.58);
     color: #f4f4f7;
@@ -42,7 +42,6 @@
     background-color: rgba(255, 255, 255, 0.09);
     border: 1px solid rgba(255, 255, 255, 0.08);
     color: #f4f4f7;
-    transition-duration: 120ms;
 }
 
 .fm-cc-bat-pill:hover {
@@ -65,7 +64,6 @@
     background-color: rgba(255, 255, 255, 0.09);
     border: 1px solid rgba(255, 255, 255, 0.08);
     color: #f4f4f7;
-    transition-duration: 120ms;
 }
 
 .fm-cc-circle-btn:hover {
@@ -73,18 +71,22 @@
 }
 
 .fm-cc-circle-power:hover {
-    background-color: rgba(226, 35, 26, 0.90);
+    background-color: rgba(226, 35, 26, 0.92);
     border-color: rgba(255, 255, 255, 0.22);
 }
 
-/* Ubuntu-style Sliders */
+/* Real-time Sliders */
 .fm-cc-sliders {
     spacing: 6px;
-    padding: 4px 2px;
+    padding: 6px 4px;
+    border-radius: 12px;
+    background-color: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.06);
 }
 
 .fm-cc-slider-row {
     spacing: 8px;
+    padding: 1px 6px;
 }
 
 .fm-cc-slider-icon-btn {
@@ -93,7 +95,6 @@
     border-radius: 14px;
     background-color: transparent;
     color: #f4f4f7;
-    transition-duration: 100ms;
 }
 
 .fm-cc-slider-icon-btn:hover {
@@ -101,9 +102,10 @@
 }
 
 .fm-cc-slider {
-    height: 18px;
+    min-width: 196px;
+    height: 20px;
     -slider-height: 5px;
-    -slider-background-color: rgba(255, 255, 255, 0.16);
+    -slider-background-color: rgba(255, 255, 255, 0.18);
     -slider-border-color: transparent;
     -slider-active-background-color: #e2231a;
     -slider-active-border-color: transparent;
@@ -113,25 +115,26 @@
 }
 
 .fm-cc-slider-pct {
-    width: 36px;
+    width: 38px;
     text-align: right;
-    font-size: 8.4pt;
-    color: rgba(244, 244, 247, 0.78);
+    font-size: 8.5pt;
+    font-weight: bold;
+    color: rgba(244, 244, 247, 0.85);
 }
 
-/* 2x3 Quick Toggle Pills */
+/* Homogeneous 2x3 Quick Toggle Pills */
 .fm-cc-grid-row {
-    spacing: 9px;
+    spacing: 8px;
 }
 
 .fm-cc-pill {
-    width: 152px;
+    width: 158px;
+    min-height: 44px;
     border-radius: 22px;
-    padding: 9px 13px;
+    padding: 8px 12px;
     background-color: rgba(255, 255, 255, 0.09);
     border: 1px solid rgba(255, 255, 255, 0.08);
     color: #ebebf0;
-    transition-duration: 120ms;
 }
 
 .fm-cc-pill:hover {
@@ -143,14 +146,15 @@
 }
 
 .fm-cc-split-main {
-    padding: 9px 6px 9px 13px;
+    padding: 8px 6px 8px 12px;
     border-radius: 22px 0px 0px 22px;
     background-color: transparent;
     color: inherit;
 }
 
 .fm-cc-split-arrow {
-    padding: 0px 10px 0px 6px;
+    width: 28px;
+    padding: 0px 6px;
     border-radius: 0px 22px 22px 0px;
     border-left: 1px solid rgba(255, 255, 255, 0.14);
     background-color: transparent;
@@ -172,26 +176,102 @@
 }
 
 .fm-cc-pill-title {
-    font-size: 9pt;
+    font-size: 8.8pt;
     font-weight: bold;
 }
 
 .fm-cc-pill-sub {
-    font-size: 7.7pt;
+    font-size: 7.6pt;
     color: rgba(244, 244, 247, 0.78);
+}
+
+/* Inline Dropdown Drawer (Wi-Fi / Bluetooth) */
+.fm-cc-drawer {
+    border-radius: 14px;
+    padding: 10px 10px 8px 10px;
+    spacing: 4px;
+    background-color: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.10);
+}
+
+.fm-cc-drawer-hdr {
+    padding: 0px 4px 4px 4px;
+}
+
+.fm-cc-drawer-title {
+    font-size: 8.6pt;
+    font-weight: bold;
+    color: #f4f4f7;
+}
+
+.fm-cc-drawer-link {
+    font-size: 8pt;
+    padding: 2px 8px;
+    border-radius: 8px;
+    background-color: rgba(255, 255, 255, 0.09);
+    color: #f4f4f7;
+}
+
+.fm-cc-drawer-link:hover {
+    background-color: rgba(226, 35, 26, 0.85);
+}
+
+.fm-cc-drawer-empty {
+    font-size: 8.3pt;
+    color: rgba(244, 244, 247, 0.65);
+    padding: 6px 4px;
+}
+
+.fm-cc-drawer-item {
+    border-radius: 9px;
+    padding: 6px 8px;
+    background-color: transparent;
+    color: #f0f0f5;
+}
+
+.fm-cc-drawer-item:hover {
+    background-color: rgba(255, 255, 255, 0.11);
+}
+
+.fm-cc-drawer-item-active {
+    background-color: rgba(226, 35, 26, 0.26);
+    border: 1px solid rgba(226, 35, 26, 0.55);
+}
+
+.fm-cc-drawer-item-name {
+    font-size: 8.6pt;
+    font-weight: bold;
+}
+
+.fm-cc-drawer-item-meta {
+    font-size: 7.8pt;
+    color: rgba(244, 244, 247, 0.72);
+}
+
+.fm-cc-drawer-footer {
+    margin-top: 4px;
+    padding: 5px 8px;
+    border-radius: 8px;
+    background-color: rgba(255, 255, 255, 0.06);
+    color: rgba(244, 244, 247, 0.85);
+    font-size: 8.2pt;
+}
+
+.fm-cc-drawer-footer:hover {
+    background-color: rgba(255, 255, 255, 0.14);
 }
 
 /* Compact Workspace Strip */
 .fm-cc-ws-bar {
     spacing: 8px;
-    padding-top: 4px;
+    padding-top: 6px;
     border-top: 1px solid rgba(255, 255, 255, 0.09);
 }
 
 .fm-cc-ws-label {
     font-size: 8.2pt;
     font-weight: bold;
-    color: rgba(235, 236, 244, 0.70);
+    color: rgba(235, 236, 244, 0.72);
 }
 
 .fm-cc-ws-row {
@@ -200,12 +280,11 @@
 
 .fm-cc-ws-btn {
     min-width: 26px;
-    border-radius: 12px;
+    border-radius: 11px;
     padding: 4px 8px;
     background-color: rgba(255, 255, 255, 0.08);
     color: #e4e4ec;
     font-size: 8.4pt;
-    transition-duration: 100ms;
 }
 
 .fm-cc-ws-btn:hover {
