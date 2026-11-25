@@ -5,6 +5,7 @@ const Applet = imports.ui.applet;
 const Clutter = imports.gi.Clutter;
 const Gio = imports.gi.Gio;
 const GLib = imports.gi.GLib;
+const Gtk = imports.gi.Gtk;
 const Main = imports.ui.main;
 const Pango = imports.gi.Pango;
 const PopupMenu = imports.ui.popupMenu;
@@ -109,6 +110,7 @@ class FlowMintControlCenter extends Applet.IconApplet {
         this._muted = false;
         this._syncingSliders = false;
         this._activeDrawer = null; // "wifi" | "bt" | null
+        this._drawerGen = 0;
 
         // Leading-edge throttle state for real-time slider dragging
         this._volLastMs = 0;
@@ -149,8 +151,9 @@ class FlowMintControlCenter extends Applet.IconApplet {
             track_hover: true,
         });
         const batRow = new St.BoxLayout({ vertical: false, style: "spacing: 6px;" });
-        this._batIcon = new St.Icon({ icon_name: "battery-good-symbolic", icon_size: 15 });
-        this._batLbl = new St.Label({ text: "--%", style_class: "fm-cc-bat-label", y_align: Clutter.ActorAlign.CENTER });
+        this._batIcon = new St.Icon({ icon_name: "battery-good-symbolic", icon_size: 16 });
+        this._batLbl = new St.Label({ text: "100%", style_class: "fm-cc-bat-label", y_align: Clutter.ActorAlign.CENTER });
+        this._batLbl.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
         batRow.add(this._batIcon, { y_align: St.Align.MIDDLE });
         batRow.add(this._batLbl, { y_align: St.Align.MIDDLE });
         this._batBtn.set_child(batRow);
@@ -290,9 +293,9 @@ class FlowMintControlCenter extends Applet.IconApplet {
 
         // 4. Compact Workspace Strip
         const wsBar = new St.BoxLayout({ style_class: "fm-cc-ws-bar", vertical: false });
-        wsBar.add(new St.Label({ text: "Ruang Kerja", style_class: "fm-cc-ws-label", y_align: Clutter.ActorAlign.CENTER }));
+        wsBar.add(new St.Label({ text: "Desktop", style_class: "fm-cc-ws-label", y_align: Clutter.ActorAlign.CENTER }));
         this._wsRow = new St.BoxLayout({ style_class: "fm-cc-ws-row", vertical: false });
-        wsBar.add(this._wsRow, { expand: true });
+        wsBar.add(this._wsRow, { expand: true, x_fill: true });
         root.add(wsBar);
     }
 
@@ -383,8 +386,9 @@ class FlowMintControlCenter extends Applet.IconApplet {
         }
     }
 
-    /* ---------- Inline Drawers (Wi-Fi & Bluetooth) ---------- */
+    /* ---------- Inline Drawers (Wi-Fi & Bluetooth, race-safe + scrollable) ---------- */
     _closeDrawer() {
+        this._drawerGen++;
         this._activeDrawer = null;
         this._drawerBox.hide();
         this._drawerBox.destroy_all_children();
@@ -410,6 +414,7 @@ class FlowMintControlCenter extends Applet.IconApplet {
     }
 
     _populateWifiDrawer() {
+        const gen = ++this._drawerGen;
         this._drawerBox.destroy_all_children();
         const hdr = new St.BoxLayout({ style_class: "fm-cc-drawer-hdr", vertical: false });
         hdr.add(new St.Label({ text: "Jaringan Wi-Fi", style_class: "fm-cc-drawer-title" }), { expand: true });
@@ -423,12 +428,31 @@ class FlowMintControlCenter extends Applet.IconApplet {
             return;
         }
 
-        const loading = new St.Label({ text: "Memuat daftar jaringan...", style_class: "fm-cc-drawer-empty" });
-        this._drawerBox.add(loading);
+        const scroll = new St.ScrollView({
+            style_class: "fm-cc-drawer-scroll",
+            hscrollbar_policy: Gtk.PolicyType.NEVER,
+            vscrollbar_policy: Gtk.PolicyType.AUTOMATIC,
+        });
+        const listBox = new St.BoxLayout({ style_class: "fm-cc-drawer-list", vertical: true });
+        listBox.add(new St.Label({ text: "Memuat daftar jaringan...", style_class: "fm-cc-drawer-empty" }));
+        scroll.add_actor(listBox);
+        this._drawerBox.add(scroll);
+
+        const footBtn = new St.Button({
+            style_class: "fm-cc-drawer-footer",
+            reactive: true,
+            track_hover: true,
+            label: "Semua Pengaturan Wi-Fi...",
+        });
+        footBtn.connect("clicked", () => {
+            this.menu.close();
+            Util.spawn([this._settingsBin, "network"]);
+        });
+        this._drawerBox.add(footBtn);
 
         runAsync(["/usr/bin/nmcli", "-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "dev", "wifi", "list"], (out) => {
-            if (this._activeDrawer !== "wifi") return;
-            this._drawerBox.remove_actor(loading);
+            if (gen !== this._drawerGen || this._activeDrawer !== "wifi") return;
+            listBox.destroy_all_children();
             const seen = new Set();
             const items = [];
             for (const line of out.split("\n")) {
@@ -446,56 +470,50 @@ class FlowMintControlCenter extends Applet.IconApplet {
             items.sort((a, b) => (b.inUse - a.inUse) || (b.sig - a.sig));
 
             if (items.length === 0) {
-                this._drawerBox.add(new St.Label({ text: "Tidak ada jaringan ditemukan.", style_class: "fm-cc-drawer-empty" }));
-            } else {
-                for (const net of items.slice(0, 6)) {
-                    const rowBtn = new St.Button({
-                        style_class: net.inUse ? "fm-cc-drawer-item fm-cc-drawer-item-active" : "fm-cc-drawer-item",
-                        x_align: St.Align.START,
-                        x_fill: true,
-                        reactive: true,
-                        track_hover: true,
-                    });
-                    const r = new St.BoxLayout({ vertical: false, style: "spacing: 8px;" });
-                    r.add(new St.Icon({ icon_name: "network-wireless-symbolic", icon_size: 14 }), { y_align: St.Align.MIDDLE });
-                    const nameLbl = this._makeEllipsizedLabel(net.ssid, "fm-cc-drawer-item-name");
-                    r.add(nameLbl, { expand: true, y_align: St.Align.MIDDLE });
-                    const meta = net.inUse ? "Terhubung" : `${net.sig}%${net.sec ? " 🔒" : ""}`;
-                    r.add(new St.Label({ text: meta, style_class: "fm-cc-drawer-item-meta" }), { y_align: St.Align.MIDDLE });
-                    rowBtn.set_child(r);
-                    rowBtn.connect("clicked", () => {
-                        if (net.inUse) {
-                            runAsync(["/usr/bin/nmcli", "connection", "down", net.ssid], () => {
-                                this._refreshWifi();
-                                this._populateWifiDrawer();
-                            });
-                        } else {
-                            this._setPillActive(this._wifiTile, true, "Menghubungkan...");
-                            runAsync(["/usr/bin/nmcli", "dev", "wifi", "connect", net.ssid], () => {
-                                this._refreshWifi();
-                                this._populateWifiDrawer();
-                            });
-                        }
-                    });
-                    this._drawerBox.add(rowBtn);
-                }
+                listBox.add(new St.Label({ text: "Tidak ada jaringan ditemukan.", style_class: "fm-cc-drawer-empty" }));
+                return;
             }
-
-            const footBtn = new St.Button({
-                style_class: "fm-cc-drawer-footer",
-                reactive: true,
-                track_hover: true,
-                label: "Semua Pengaturan Wi-Fi...",
-            });
-            footBtn.connect("clicked", () => {
-                this.menu.close();
-                Util.spawn([this._settingsBin, "network"]);
-            });
-            this._drawerBox.add(footBtn);
+            for (const net of items.slice(0, 8)) {
+                const rowBtn = new St.Button({
+                    style_class: net.inUse ? "fm-cc-drawer-item fm-cc-drawer-item-active" : "fm-cc-drawer-item",
+                    x_align: St.Align.START,
+                    x_fill: true,
+                    reactive: true,
+                    track_hover: true,
+                });
+                const r = new St.BoxLayout({ vertical: false, style: "spacing: 8px;" });
+                r.add(new St.Icon({ icon_name: "network-wireless-symbolic", icon_size: 14 }), { y_align: St.Align.MIDDLE });
+                r.add(this._makeEllipsizedLabel(net.ssid, "fm-cc-drawer-item-name"), { expand: true, y_align: St.Align.MIDDLE });
+                if (net.inUse) {
+                    r.add(new St.Label({ text: "Terhubung", style_class: "fm-cc-drawer-item-meta" }), { y_align: St.Align.MIDDLE });
+                } else {
+                    r.add(new St.Label({ text: `${net.sig}%`, style_class: "fm-cc-drawer-item-meta" }), { y_align: St.Align.MIDDLE });
+                    if (net.sec) {
+                        r.add(new St.Icon({ icon_name: "network-wireless-encrypted-symbolic", icon_size: 12, style_class: "fm-cc-lock-icon" }), { y_align: St.Align.MIDDLE });
+                    }
+                }
+                rowBtn.set_child(r);
+                rowBtn.connect("clicked", () => {
+                    if (net.inUse) {
+                        runAsync(["/usr/bin/nmcli", "connection", "down", net.ssid], () => {
+                            this._refreshWifi();
+                            this._populateWifiDrawer();
+                        });
+                    } else {
+                        this._setPillActive(this._wifiTile, true, "Menghubungkan...");
+                        runAsync(["/usr/bin/nmcli", "dev", "wifi", "connect", net.ssid], () => {
+                            this._refreshWifi();
+                            this._populateWifiDrawer();
+                        });
+                    }
+                });
+                listBox.add(rowBtn);
+            }
         });
     }
 
     _populateBtDrawer() {
+        const gen = ++this._drawerGen;
         this._drawerBox.destroy_all_children();
         const hdr = new St.BoxLayout({ style_class: "fm-cc-drawer-hdr", vertical: false });
         hdr.add(new St.Label({ text: "Perangkat Bluetooth", style_class: "fm-cc-drawer-title" }), { expand: true });
@@ -506,49 +524,57 @@ class FlowMintControlCenter extends Applet.IconApplet {
             return;
         }
 
-        const loading = new St.Label({ text: "Memuat perangkat...", style_class: "fm-cc-drawer-empty" });
-        this._drawerBox.add(loading);
+        const scroll = new St.ScrollView({
+            style_class: "fm-cc-drawer-scroll",
+            hscrollbar_policy: Gtk.PolicyType.NEVER,
+            vscrollbar_policy: Gtk.PolicyType.AUTOMATIC,
+        });
+        const listBox = new St.BoxLayout({ style_class: "fm-cc-drawer-list", vertical: true });
+        listBox.add(new St.Label({ text: "Memuat perangkat...", style_class: "fm-cc-drawer-empty" }));
+        scroll.add_actor(listBox);
+        this._drawerBox.add(scroll);
+
+        const footBtn = new St.Button({
+            style_class: "fm-cc-drawer-footer",
+            reactive: true,
+            track_hover: true,
+            label: "Kelola Bluetooth...",
+        });
+        footBtn.connect("clicked", () => {
+            this.menu.close();
+            Util.spawn(["blueman-manager"]);
+        });
+        this._drawerBox.add(footBtn);
 
         runAsync(["/usr/bin/bluetoothctl", "devices"], (out) => {
-            if (this._activeDrawer !== "bt") return;
-            this._drawerBox.remove_actor(loading);
+            if (gen !== this._drawerGen || this._activeDrawer !== "bt") return;
+            listBox.destroy_all_children();
             const lines = out.split("\n").filter((l) => l.startsWith("Device "));
             if (lines.length === 0) {
-                this._drawerBox.add(new St.Label({ text: "Belum ada perangkat tersimpan.", style_class: "fm-cc-drawer-empty" }));
-            } else {
-                for (const ln of lines.slice(0, 5)) {
-                    const m = ln.match(/^Device\s+(\S+)\s+(.+)$/);
-                    if (!m) continue;
-                    const [, mac, name] = m;
-                    const rowBtn = new St.Button({
-                        style_class: "fm-cc-drawer-item",
-                        x_align: St.Align.START,
-                        x_fill: true,
-                        reactive: true,
-                        track_hover: true,
-                    });
-                    const r = new St.BoxLayout({ vertical: false, style: "spacing: 8px;" });
-                    r.add(new St.Icon({ icon_name: "bluetooth-active-symbolic", icon_size: 14 }), { y_align: St.Align.MIDDLE });
-                    r.add(this._makeEllipsizedLabel(name, "fm-cc-drawer-item-name"), { expand: true, y_align: St.Align.MIDDLE });
-                    r.add(new St.Label({ text: "Hubungkan", style_class: "fm-cc-drawer-item-meta" }), { y_align: St.Align.MIDDLE });
-                    rowBtn.set_child(r);
-                    rowBtn.connect("clicked", () => {
-                        runAsync(["/usr/bin/bluetoothctl", "connect", mac], () => this._refreshBluetooth());
-                    });
-                    this._drawerBox.add(rowBtn);
-                }
+                listBox.add(new St.Label({ text: "Belum ada perangkat tersimpan.", style_class: "fm-cc-drawer-empty" }));
+                return;
             }
-            const footBtn = new St.Button({
-                style_class: "fm-cc-drawer-footer",
-                reactive: true,
-                track_hover: true,
-                label: "Kelola Bluetooth...",
-            });
-            footBtn.connect("clicked", () => {
-                this.menu.close();
-                Util.spawn(["blueman-manager"]);
-            });
-            this._drawerBox.add(footBtn);
+            for (const ln of lines.slice(0, 6)) {
+                const m = ln.match(/^Device\s+(\S+)\s+(.+)$/);
+                if (!m) continue;
+                const [, mac, name] = m;
+                const rowBtn = new St.Button({
+                    style_class: "fm-cc-drawer-item",
+                    x_align: St.Align.START,
+                    x_fill: true,
+                    reactive: true,
+                    track_hover: true,
+                });
+                const r = new St.BoxLayout({ vertical: false, style: "spacing: 8px;" });
+                r.add(new St.Icon({ icon_name: "bluetooth-active-symbolic", icon_size: 14 }), { y_align: St.Align.MIDDLE });
+                r.add(this._makeEllipsizedLabel(name, "fm-cc-drawer-item-name"), { expand: true, y_align: St.Align.MIDDLE });
+                r.add(new St.Label({ text: "Hubungkan", style_class: "fm-cc-drawer-item-meta" }), { y_align: St.Align.MIDDLE });
+                rowBtn.set_child(r);
+                rowBtn.connect("clicked", () => {
+                    runAsync(["/usr/bin/bluetoothctl", "connect", mac], () => this._refreshBluetooth());
+                });
+                listBox.add(rowBtn);
+            }
         });
     }
 
