@@ -12,14 +12,12 @@ mkdir -p "${HOME}/.local/bin" "${HOME}/.local/share/applications"
 # 1. Install executable Python GTK3 apps
 cp "${REPO_ROOT}/apps/task-manager/flowmint_taskmanager.py" "${HOME}/.local/bin/flowmint-taskmanager"
 cp "${REPO_ROOT}/apps/settings/flowmint_settings.py" "${HOME}/.local/bin/flowmint-settings"
-cp "${REPO_ROOT}/apps/files/flowmint_files.py" "${HOME}/.local/bin/flowmint-files"
-chmod +x "${HOME}/.local/bin/flowmint-taskmanager" "${HOME}/.local/bin/flowmint-settings" "${HOME}/.local/bin/flowmint-files"
+chmod +x "${HOME}/.local/bin/flowmint-taskmanager" "${HOME}/.local/bin/flowmint-settings"
 
 # 2. Install .desktop launchers with absolute Exec path
 for pair in \
     "flowmint-taskmanager.desktop:flowmint-taskmanager" \
-    "flowmint-settings.desktop:flowmint-settings" \
-    "flowmint-files.desktop:flowmint-files"; do
+    "flowmint-settings.desktop:flowmint-settings"; do
     file="${pair%%:*}"
     bin="${pair##*:}"
     sed "s|Exec=${bin}|Exec=${HOME}/.local/bin/${bin}|g" \

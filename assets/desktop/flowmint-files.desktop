@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
-[Desktop Entry]
-Type=Application
-Name=FlowMint Files
-Comment=Jelajahi Home, Documents, Downloads, dan Pictures dengan cepat
-Exec=flowmint-files
-Icon=system-file-manager
-Terminal=false
-Categories=System;FileTools;FileManager;

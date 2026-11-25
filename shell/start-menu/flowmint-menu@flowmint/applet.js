@@ -285,7 +285,6 @@ class FlowMintMenuApplet extends Applet.TextIconApplet {
 
         // FlowSuite: dedicated folder for all core FlowMint suite applications
         const suiteDesktopIds = [
-            "flowmint-files.desktop",
             "flowmint-settings.desktop",
             "flowmint-store.desktop",
             "flowmint-update.desktop",
