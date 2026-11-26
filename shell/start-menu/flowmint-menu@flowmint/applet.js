@@ -291,6 +291,7 @@ class FlowMintMenuApplet extends Applet.TextIconApplet {
             "flowmint-drivers.desktop",
             "flowmint-taskmanager.desktop",
             "flowmint-android-window.desktop",
+            "nectarlink.desktop",
         ];
         this._flowSuiteApps = [];
         for (const id of suiteDesktopIds) {
@@ -409,12 +410,29 @@ class FlowMintMenuApplet extends Applet.TextIconApplet {
             this._renderCategory(this._activeCategory);
             return;
         }
-        const matches = this._allApps.filter((app) => {
+        const scored = [];
+        for (const app of this._allApps) {
             const name = (app.get_name() || "").toLowerCase();
             const desc = (app.get_description() || "").toLowerCase();
-            return name.includes(query) || desc.includes(query);
-        });
-        this._renderApps(matches);
+            const id = (app.get_id() || "").toLowerCase();
+            const info = app.get_app_info ? app.get_app_info() : null;
+            const generic = info && info.get_generic_name ? (info.get_generic_name() || "").toLowerCase() : "";
+            const cats = info && info.get_categories ? (info.get_categories() || "").toLowerCase() : "";
+            let keywords = "";
+            if (info && info.get_keywords) {
+                try {
+                    keywords = (info.get_keywords() || []).join(" ").toLowerCase();
+                } catch (_e) {}
+            }
+            let score = 0;
+            if (name.startsWith(query)) score = 4;
+            else if (name.includes(query)) score = 3;
+            else if (generic.includes(query) || id.includes(query)) score = 2;
+            else if (desc.includes(query) || keywords.includes(query) || cats.includes(query)) score = 1;
+            if (score > 0) scored.push({ app, score, name });
+        }
+        scored.sort((a, b) => (b.score - a.score) || a.name.localeCompare(b.name));
+        this._renderApps(scored.map((item) => item.app));
     }
 
     _renderApps(apps) {
