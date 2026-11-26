@@ -138,6 +138,72 @@ class TestPhase3(unittest.TestCase):
             self.assertTrue(any(d["path"] == "/" for d in fm.list_drives()))
             self.assertIsNotNone(fm.get_git_summary(str(REPO_ROOT)))
 
+            # 1. Recursive folder copy/move + conflict policies + delete_recursive
+            from gi.repository import Gio
+            import zipfile
+
+            src_dir = p / "sub"
+            (src_dir / "nested").mkdir()
+            (src_dir / "nested" / "data.txt").write_text("v1", encoding="utf-8")
+
+            dst_copy = p / "sub_copy"
+            fm.copy_or_move_recursive(Gio.File.new_for_path(str(src_dir)), Gio.File.new_for_path(str(dst_copy)), move=False)
+            self.assertEqual((dst_copy / "nested" / "data.txt").read_text(encoding="utf-8"), "v1")
+            self.assertTrue((src_dir / "nested" / "data.txt").exists())
+
+            # Conflict: rename
+            (p / "alpha_dst.txt").write_text("old", encoding="utf-8")
+            fm.copy_or_move_recursive(
+                Gio.File.new_for_path(str(p / "alpha.txt")),
+                Gio.File.new_for_path(str(p / "alpha_dst.txt")),
+                conflict_resolver=lambda _s, _d: "rename",
+            )
+            self.assertEqual((p / "alpha_dst.txt").read_text(encoding="utf-8"), "old")
+            self.assertTrue(any(x.name.startswith("alpha_dst (salinan") for x in p.iterdir()))
+
+            # Conflict: skip
+            (p / "alpha_skip.txt").write_text("keep", encoding="utf-8")
+            fm.copy_or_move_recursive(
+                Gio.File.new_for_path(str(p / "alpha.txt")),
+                Gio.File.new_for_path(str(p / "alpha_skip.txt")),
+                conflict_resolver=lambda _s, _d: "skip",
+            )
+            self.assertEqual((p / "alpha_skip.txt").read_text(encoding="utf-8"), "keep")
+
+            # Conflict: overwrite
+            fm.copy_or_move_recursive(
+                Gio.File.new_for_path(str(p / "alpha.txt")),
+                Gio.File.new_for_path(str(p / "alpha_skip.txt")),
+                conflict_resolver=lambda _s, _d: "overwrite",
+            )
+            self.assertEqual((p / "alpha_skip.txt").read_text(encoding="utf-8"), "hello")
+
+            # Recursive move + delete_recursive
+            dst_move = p / "sub_moved"
+            fm.copy_or_move_recursive(Gio.File.new_for_path(str(dst_copy)), Gio.File.new_for_path(str(dst_move)), move=True)
+            self.assertFalse(dst_copy.exists())
+            self.assertTrue((dst_move / "nested" / "data.txt").exists())
+            fm.delete_recursive(Gio.File.new_for_path(str(dst_move)))
+            self.assertFalse(dst_move.exists())
+
+            # 2. Compress to ZIP + Extract + Path Traversal Guard
+            zip_out = p / "bundle.zip"
+            fm.compress_to_zip([str(src_dir), str(p / "alpha.txt")], str(zip_out))
+            self.assertTrue(zip_out.exists())
+            ext_dir = p / "extracted"
+            fm.extract_archive(str(zip_out), str(ext_dir))
+            self.assertEqual((ext_dir / "alpha.txt").read_text(encoding="utf-8"), "hello")
+            self.assertEqual((ext_dir / "sub" / "nested" / "data.txt").read_text(encoding="utf-8"), "v1")
+
+            bad_zip = p / "evil.zip"
+            with zipfile.ZipFile(bad_zip, "w") as zf:
+                zf.writestr("../escape.txt", "nope")
+            with self.assertRaises(ValueError):
+                fm.extract_archive(str(bad_zip), str(ext_dir))
+
+            # 3. Thumbnail generator safety on non-media
+            self.assertIsNone(fm.generate_xdg_thumbnail({"path": str(p / "alpha.txt"), "mime": "text/plain", "uri": (p / "alpha.txt").as_uri()}))
+
     def test_phase3_scripts_syntax(self):
         for name in ("install-phase3.sh", "rollback-phase3.sh"):
             sh = REPO_ROOT / "scripts" / name

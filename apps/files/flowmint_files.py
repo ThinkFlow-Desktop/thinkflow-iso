@@ -13,7 +13,10 @@ import shutil
 import signal
 import subprocess
 import sys
-from typing import Any
+import tarfile
+import threading
+import zipfile
+from typing import Any, Callable
 
 import gi
 
@@ -42,6 +45,7 @@ TAG_COLORS: dict[str, tuple[str, str]] = {
 
 ZOOM_LEVELS_GRID = (32, 48, 64, 96)
 ZOOM_LEVELS_LIST = (16, 20, 28, 36)
+ARCHIVE_EXTS = (".zip", ".tar", ".tar.gz", ".tgz", ".tar.xz", ".tar.bz2")
 
 CSS = b"""
 window.fm-files-win {
@@ -446,6 +450,202 @@ def _xdg_thumbnail_path(uri: str) -> pathlib.Path | None:
     return None
 
 
+def generate_xdg_thumbnail(entry: dict[str, Any]) -> pathlib.Path | None:
+    """Generate a standard XDG thumbnail in ~/.cache/thumbnails/normal for video/PDF if missing."""
+    uri = entry.get("uri", "")
+    path = entry.get("path")
+    mime = entry.get("mime", "")
+    if not uri or not path or entry.get("is_dir") or not os.path.isfile(path):
+        return None
+    existing = _xdg_thumbnail_path(uri)
+    if existing:
+        return existing
+
+    norm_dir = THUMB_DIRS[1]
+    norm_dir.mkdir(parents=True, exist_ok=True)
+    out = norm_dir / (hashlib.md5(uri.encode("utf-8")).hexdigest() + ".png")
+
+    if mime.startswith("video/") and shutil.which("ffmpegthumbnailer"):
+        res = subprocess.run(
+            ["ffmpegthumbnailer", "-i", path, "-o", str(out), "-s", "128", "-q", "8"],
+            capture_output=True, check=False, timeout=8,
+        )
+        return out if res.returncode == 0 and out.is_file() else None
+    if mime == "application/pdf" and shutil.which("pdftoppm"):
+        stem = str(out.with_suffix(""))
+        res = subprocess.run(
+            ["pdftoppm", "-png", "-f", "1", "-singlefile", "-scale-to", "128", path, stem],
+            capture_output=True, check=False, timeout=8,
+        )
+        return out if res.returncode == 0 and out.is_file() else None
+    return None
+
+
+def unique_dest_file(dst: Gio.File) -> Gio.File:
+    """Return a non-colliding sibling Gio.File (e.g. 'file (salinan).txt')."""
+    if not dst.query_exists(None):
+        return dst
+    parent = dst.get_parent()
+    name = dst.get_basename() or "item"
+    p = pathlib.Path(name)
+    stem, suffix = (p.stem, p.suffix) if p.suffix else (name, "")
+    idx = 1
+    while True:
+        tag = "salinan" if idx == 1 else f"salinan {idx}"
+        cand = parent.get_child(f"{stem} ({tag}){suffix}")
+        if not cand.query_exists(None):
+            return cand
+        idx += 1
+
+
+def delete_recursive(gfile: Gio.File) -> None:
+    """Permanently delete a file or directory tree via GIO."""
+    info = gfile.query_info("standard::type", Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, None)
+    if info.get_file_type() == Gio.FileType.DIRECTORY:
+        enum = gfile.enumerate_children("standard::name", Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, None)
+        while True:
+            ch = enum.next_file(None)
+            if ch is None:
+                break
+            delete_recursive(gfile.get_child(ch.get_name()))
+        enum.close(None)
+    gfile.delete(None)
+
+
+def copy_or_move_recursive(
+    src: Gio.File,
+    dst: Gio.File,
+    *,
+    move: bool = False,
+    conflict_resolver: Callable[[Gio.File, Gio.File], str] | None = None,
+    on_progress: Callable[[str], None] | None = None,
+    cancel_flag: threading.Event | None = None,
+) -> None:
+    """Recursively copy or move files & folders with conflict policy ('overwrite'|'skip'|'rename'|'cancel')."""
+    if cancel_flag and cancel_flag.is_set():
+        return
+    if dst.query_exists(None):
+        action = conflict_resolver(src, dst) if conflict_resolver else "rename"
+        if action == "cancel":
+            if cancel_flag:
+                cancel_flag.set()
+            return
+        if action == "skip":
+            return
+        if action == "rename":
+            dst = unique_dest_file(dst)
+        elif action == "overwrite":
+            delete_recursive(dst)
+
+    info = src.query_info("standard::type,standard::display-name", Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, None)
+    if on_progress:
+        on_progress(info.get_display_name() or src.get_basename() or "")
+
+    if move:
+        try:
+            src.move(dst, Gio.FileCopyFlags.NOFOLLOW_SYMLINKS, None, None, None)
+            return
+        except GLib.Error:
+            pass  # Cross-device move falls back to recursive copy + delete
+
+    if info.get_file_type() == Gio.FileType.DIRECTORY:
+        dst.make_directory_with_parents(None)
+        enum = src.enumerate_children("standard::name", Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, None)
+        while True:
+            if cancel_flag and cancel_flag.is_set():
+                break
+            ch = enum.next_file(None)
+            if ch is None:
+                break
+            name = ch.get_name()
+            copy_or_move_recursive(
+                src.get_child(name),
+                dst.get_child(name),
+                move=move,
+                conflict_resolver=conflict_resolver,
+                on_progress=on_progress,
+                cancel_flag=cancel_flag,
+            )
+        enum.close(None)
+        if move and not (cancel_flag and cancel_flag.is_set()):
+            src.delete(None)
+    else:
+        src.copy(dst, Gio.FileCopyFlags.OVERWRITE | Gio.FileCopyFlags.NOFOLLOW_SYMLINKS, None, None, None)
+        if move:
+            src.delete(None)
+
+
+def restore_from_trash(uri: str) -> bool:
+    """Restore an item from trash:/// to its original trash::orig-path."""
+    gf = Gio.File.new_for_uri(uri)
+    info = gf.query_info("trash::orig-path", Gio.FileQueryInfoFlags.NONE, None)
+    orig = info.get_attribute_byte_string("trash::orig-path")
+    if not orig:
+        return False
+    dst = unique_dest_file(Gio.File.new_for_path(orig))
+    parent = dst.get_parent()
+    if parent and not parent.query_exists(None):
+        parent.make_directory_with_parents(None)
+    gf.move(dst, Gio.FileCopyFlags.NONE, None, None, None)
+    return True
+
+
+def empty_trash() -> int:
+    """Permanently delete all items in trash:/// and return count removed."""
+    trash = Gio.File.new_for_uri("trash:///")
+    enum = trash.enumerate_children("standard::name", Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, None)
+    removed = 0
+    while True:
+        ch = enum.next_file(None)
+        if ch is None:
+            break
+        delete_recursive(trash.get_child(ch.get_name()))
+        removed += 1
+    enum.close(None)
+    return removed
+
+
+def compress_to_zip(paths: list[str], out_zip: str) -> pathlib.Path:
+    """Create a zip archive from local files and folders using stdlib zipfile."""
+    out = pathlib.Path(out_zip)
+    with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for raw in paths:
+            p = pathlib.Path(raw)
+            if p.is_file():
+                zf.write(p, arcname=p.name)
+            elif p.is_dir():
+                base = p.parent
+                for sub in p.rglob("*"):
+                    if sub.is_file():
+                        zf.write(sub, arcname=str(sub.relative_to(base)))
+    return out
+
+
+def extract_archive(archive_path: str, dest_dir: str) -> pathlib.Path:
+    """Safely extract .zip or .tar* archives into dest_dir with path-traversal protection."""
+    src = pathlib.Path(archive_path)
+    dest = pathlib.Path(dest_dir).resolve()
+    dest.mkdir(parents=True, exist_ok=True)
+    low = src.name.lower()
+    if low.endswith(".zip"):
+        with zipfile.ZipFile(src, "r") as zf:
+            for member in zf.namelist():
+                target = (dest / member).resolve()
+                if not target.is_relative_to(dest):
+                    raise ValueError(f"Path traversal diblokir: {member}")
+            zf.extractall(dest)
+    elif any(low.endswith(ext) for ext in (".tar", ".tar.gz", ".tgz", ".tar.xz", ".tar.bz2")):
+        with tarfile.open(src, "r:*") as tf:
+            for member in tf.getmembers():
+                target = (dest / member.name).resolve()
+                if not target.is_relative_to(dest):
+                    raise ValueError(f"Path traversal diblokir: {member.name}")
+            tf.extractall(dest)
+    else:
+        raise ValueError(f"Format arsip tidak didukung: {src.name}")
+    return dest
+
+
 def _pixbuf_for_entry(entry: dict[str, Any], size: int) -> GdkPixbuf.Pixbuf | None:
     uri = entry.get("uri", "")
     path = entry.get("path")
@@ -494,6 +694,10 @@ class FilePane(Gtk.Box):
         self.search_query = ""
         self.entries: list[dict[str, Any]] = []
         self.path_edit_mode = False
+        self._dir_monitor: Gio.FileMonitor | None = None
+        self._monitor_debounce_id: int = 0
+        self._thumb_gen: int = 0
+        self.connect("destroy", self._on_destroy)
 
         tb = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
         tb.get_style_context().add_class("fm-toolbar")
@@ -570,6 +774,15 @@ class FilePane(Gtk.Box):
         self.list_view.connect("row-activated", self._on_list_activated)
         self.list_view.get_selection().connect("changed", self._on_selection_changed)
         self.list_view.connect("button-press-event", self._on_view_button_press)
+
+        dnd_targets = [Gtk.TargetEntry.new("text/uri-list", 0, 0)]
+        for vw in (self.grid_view, self.list_view):
+            vw.enable_model_drag_source(
+                Gdk.ModifierType.BUTTON1_MASK, dnd_targets, Gdk.DragAction.COPY | Gdk.DragAction.MOVE
+            )
+            vw.enable_model_drag_dest(dnd_targets, Gdk.DragAction.COPY | Gdk.DragAction.MOVE)
+            vw.connect("drag-data-get", self._on_drag_data_get)
+            vw.connect("drag-data-received", self._on_drag_data_received)
 
         col_name = Gtk.TreeViewColumn("Nama")
         r_pix = Gtk.CellRendererPixbuf()
@@ -705,11 +918,14 @@ class FilePane(Gtk.Box):
             self.git_bar.hide()
 
         if self.location == HOME_URI:
+            self._stop_monitor()
             self.entries = []
             self._build_home()
             self.content_stack.set_visible_child_name("home")
             self.app.update_status(self, [])
             return
+
+        self._setup_monitor()
 
         try:
             self.entries = list_directory_entries(
@@ -857,6 +1073,7 @@ class FilePane(Gtk.Box):
             pix = _pixbuf_for_entry(entry, sz)
             label = f"● {entry['name']}" if entry["tag"] else entry["name"]
             self.grid_store.append([pix, label, entry])
+        self._schedule_thumbnails()
 
     def _populate_details(self) -> None:
         sz = ZOOM_LEVELS_LIST[self.app.zoom_idx]
@@ -865,6 +1082,127 @@ class FilePane(Gtk.Box):
             pix = _pixbuf_for_entry(entry, sz)
             label = f"[{entry['tag']}] {entry['name']}" if entry["tag"] else entry["name"]
             self.list_store.append([pix, label, entry["mod_str"], entry["mime"], entry["size_str"], entry])
+        self._schedule_thumbnails()
+
+    def _on_destroy(self, *_args: Any) -> None:
+        self._stop_monitor()
+        self._thumb_gen += 1
+
+    def _stop_monitor(self) -> None:
+        if self._monitor_debounce_id:
+            GLib.source_remove(self._monitor_debounce_id)
+            self._monitor_debounce_id = 0
+        if self._dir_monitor is not None:
+            try:
+                self._dir_monitor.cancel()
+            except Exception:
+                pass
+            self._dir_monitor = None
+
+    def _setup_monitor(self) -> None:
+        self._stop_monitor()
+        if not self.location.startswith("file://"):
+            return
+        try:
+            gf = Gio.File.new_for_uri(self.location)
+            self._dir_monitor = gf.monitor_directory(Gio.FileMonitorFlags.NONE, None)
+            self._dir_monitor.connect("changed", self._on_dir_changed)
+        except GLib.Error:
+            self._dir_monitor = None
+
+    def _on_dir_changed(self, _mon: Any, _f: Any, _other: Any, _evt: Any) -> None:
+        if self._monitor_debounce_id:
+            GLib.source_remove(self._monitor_debounce_id)
+        self._monitor_debounce_id = GLib.timeout_add(180, self._debounced_refresh)
+
+    def _debounced_refresh(self) -> bool:
+        self._monitor_debounce_id = 0
+        if self.get_mapped():
+            self.refresh()
+        return False
+
+    def _on_drag_data_get(self, _widget: Gtk.Widget, _ctx: Any, selection_data: Gtk.SelectionData, _info: int, _time: int) -> None:
+        uris = [e["uri"] for e in self.selected_entries() if e.get("uri")]
+        if uris:
+            selection_data.set_uris(uris)
+
+    def _on_drag_data_received(
+        self, widget: Gtk.Widget, context: Gdk.DragContext, x: int, y: int, selection_data: Gtk.SelectionData, _info: int, time: int
+    ) -> None:
+        uris = [u for u in (selection_data.get_uris() or []) if u]
+        if not uris or not self.location.startswith(("file://", "sftp://", "smb://")):
+            Gtk.drag_finish(context, False, False, time)
+            return
+
+        dest_uri = self.location
+        if isinstance(widget, Gtk.IconView):
+            path = widget.get_path_at_pos(x, y)
+            if path is not None:
+                ent = self.grid_store[path][2]
+                if ent and ent.get("is_dir"):
+                    dest_uri = ent["uri"]
+        elif isinstance(widget, Gtk.TreeView):
+            res = widget.get_dest_row_at_pos(x, y)
+            if res is not None:
+                path, pos = res
+                if pos in (Gtk.TreeViewDropPosition.INTO_OR_BEFORE, Gtk.TreeViewDropPosition.INTO_OR_AFTER):
+                    ent = self.list_store[path][5]
+                    if ent and ent.get("is_dir"):
+                        dest_uri = ent["uri"]
+
+        valid_uris = [u for u in uris if u != dest_uri and not dest_uri.startswith(u.rstrip("/") + "/")]
+        if not valid_uris:
+            Gtk.drag_finish(context, False, False, time)
+            return
+
+        move = context.get_selected_action() == Gdk.DragAction.MOVE
+        self.app.run_async_transfer(valid_uris, dest_uri, move=move)
+        Gtk.drag_finish(context, True, move, time)
+
+    def _schedule_thumbnails(self) -> None:
+        self._thumb_gen += 1
+        gen = self._thumb_gen
+        targets = [
+            e for e in self.entries
+            if not e.get("is_dir") and e.get("path") and (e["mime"].startswith("video/") or e["mime"] == "application/pdf")
+        ]
+        if not targets:
+            return
+
+        def worker() -> None:
+            for ent in targets:
+                if gen != self._thumb_gen:
+                    return
+                thumb_p = generate_xdg_thumbnail(ent)
+                if thumb_p and gen == self._thumb_gen:
+                    GLib.idle_add(self._update_entry_thumbnail, gen, ent["uri"], thumb_p)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _update_entry_thumbnail(self, gen: int, uri: str, thumb_path: str) -> bool:
+        if gen != self._thumb_gen:
+            return False
+        if self.view_mode == "grid":
+            sz = ZOOM_LEVELS_GRID[self.app.zoom_idx]
+            for row in self.grid_store:
+                ent = row[2]
+                if ent and ent["uri"] == uri:
+                    try:
+                        row[0] = GdkPixbuf.Pixbuf.new_from_file_at_scale(thumb_path, sz, sz, True)
+                    except GLib.Error:
+                        pass
+                    break
+        elif self.view_mode == "details":
+            sz = ZOOM_LEVELS_LIST[self.app.zoom_idx]
+            for row in self.list_store:
+                ent = row[5]
+                if ent and ent["uri"] == uri:
+                    try:
+                        row[0] = GdkPixbuf.Pixbuf.new_from_file_at_scale(thumb_path, sz, sz, True)
+                    except GLib.Error:
+                        pass
+                    break
+        return False
 
     def _populate_columns(self) -> None:
         for c in self.columns_box.get_children():
@@ -1084,7 +1422,22 @@ class FlowMintFilesWindow(Gtk.Window):
         right_split.pack2(self.preview_box, False, False)
         self.preview_box.hide()
 
-        # 3. Bottom Status Bar + Zoom Controls
+        # 3. Progress Banner (hidden by default) + Bottom Status Bar + Zoom Controls
+        self._op_cancel: threading.Event | None = None
+        self.progress_bar_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.progress_bar_box.get_style_context().add_class("fm-statusbar")
+        self.progress_bar_box.set_no_show_all(True)
+        self.progress_lbl = Gtk.Label(label="Memproses...", xalign=0)
+        self.progress_lbl.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+        self.progress_bar = Gtk.ProgressBar()
+        self.progress_bar.set_size_request(180, -1)
+        btn_cancel_op = Gtk.Button(label="Batal")
+        btn_cancel_op.connect("clicked", lambda *_: self._op_cancel and self._op_cancel.set())
+        self.progress_bar_box.pack_start(self.progress_lbl, True, True, 0)
+        self.progress_bar_box.pack_start(self.progress_bar, False, False, 0)
+        self.progress_bar_box.pack_end(btn_cancel_op, False, False, 0)
+        root.pack_end(self.progress_bar_box, False, False, 0)
+
         sb = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         sb.get_style_context().add_class("fm-statusbar")
         self.status_lbl = Gtk.Label(xalign=0)
@@ -1150,6 +1503,9 @@ class FlowMintFilesWindow(Gtk.Window):
         m_edit.append(Gtk.SeparatorMenuItem())
         item(m_edit, "Ubah Nama (F2)", lambda: self.active_pane and len(self.active_pane.selected_entries()) == 1 and self._rename_entry(self.active_pane, self.active_pane.selected_entries()[0]))
         item(m_edit, "Buang ke Sampah (Del)", lambda: self.active_pane and self._trash_entries(self.active_pane, self.active_pane.selected_entries()))
+        item(m_edit, "Hapus Permanen (Shift+Del)", lambda: self.active_pane and self._delete_permanently(self.active_pane, self.active_pane.selected_entries()))
+        m_edit.append(Gtk.SeparatorMenuItem())
+        item(m_edit, "Kosongkan Sampah", lambda: self._empty_trash())
 
         m_view = add_menu("Tampilan")
         item(m_view, "Kisi (Grid)", lambda: self.active_pane and self.active_pane.set_view_mode("grid"))
@@ -1657,6 +2013,11 @@ class FlowMintFilesWindow(Gtk.Window):
             if len(sel) == 1:
                 self._rename_entry(pane, sel[0])
             return True
+        if shift and kv == Gdk.KEY_Delete and pane and not typing:
+            sel = pane.selected_entries()
+            if sel:
+                self._delete_permanently(pane, sel)
+            return True
         if kv == Gdk.KEY_Delete and pane and not typing:
             sel = pane.selected_entries()
             if sel:
@@ -1679,25 +2040,137 @@ class FlowMintFilesWindow(Gtk.Window):
         self.clipboard_uris = [e["uri"] for e in entries]
         self.clipboard_cut = cut
 
+    def _start_progress(self, label: str, cancel_evt: threading.Event | None = None) -> None:
+        self._op_cancel = cancel_evt
+        self.progress_lbl.set_text(label)
+        self.progress_bar.set_fraction(0.0)
+        self.progress_bar_box.show_all()
+
+    def _finish_progress(self, msg: str = "") -> None:
+        self._op_cancel = None
+        self.progress_bar_box.hide()
+        self.refresh_all_panes()
+        if msg:
+            self.status_lbl.set_text(msg)
+
+    def refresh_all_panes(self) -> None:
+        for idx in range(len(self.tabs)):
+            p_left, p_right = self._tab_panes(self.tabs[idx])
+            p_left.refresh()
+            if p_right:
+                p_right.refresh()
+
+    def _prompt_conflict_sync(self, src: Gio.File, dst: Gio.File) -> tuple[str, bool]:
+        """Must be called from a worker thread; blocks until user picks an action on main thread."""
+        evt = threading.Event()
+        result: dict[str, Any] = {"action": "skip", "all": False}
+
+        def ask_ui() -> bool:
+            dlg = Gtk.Dialog(title="Konflik Berkas", transient_for=self, flags=0)
+            dlg.add_button("Lewati", 1)
+            dlg.add_button("Ganti Nama Otomatis", 2)
+            dlg.add_button("Timpa", 3)
+            dlg.add_button("Batal Semua", Gtk.ResponseType.CANCEL)
+            box = dlg.get_content_area()
+            box.set_spacing(8)
+            box.set_border_width(12)
+            name = dst.get_basename() or src.get_basename() or "berkas"
+            lbl = Gtk.Label(
+                label=f"Tujuan '{name}' sudah ada di lokasi target.\nPilih tindakan:",
+                xalign=0,
+                wrap=True,
+            )
+            chk = Gtk.CheckButton(label="Terapkan ke semua konflik berikutnya")
+            box.pack_start(lbl, False, False, 0)
+            box.pack_start(chk, False, False, 0)
+            dlg.show_all()
+            resp = dlg.run()
+            apply_all = chk.get_active()
+            dlg.destroy()
+            mapping = {1: "skip", 2: "rename", 3: "overwrite"}
+            result["action"] = mapping.get(resp, "cancel")
+            result["all"] = apply_all
+            evt.set()
+            return False
+
+        GLib.idle_add(ask_ui)
+        evt.wait()
+        return result["action"], result["all"]
+
+    def run_async_transfer(self, uris: list[str], dest_uri: str, move: bool = False) -> None:
+        if not uris or not dest_uri.startswith(("file://", "sftp://", "smb://")):
+            return
+        cancel_evt = threading.Event()
+        verb = "Memindahkan" if move else "Menyalin"
+        self._start_progress(f"{verb} {len(uris)} item...", cancel_evt)
+
+        def worker() -> None:
+            dest_dir = Gio.File.new_for_uri(dest_uri)
+            sticky_policy: str | None = None
+            errors: list[str] = []
+            total = max(1, len(uris))
+
+            def resolver(s: Gio.File, d: Gio.File) -> str:
+                nonlocal sticky_policy
+                if sticky_policy:
+                    return sticky_policy
+                action, apply_all = self._prompt_conflict_sync(s, d)
+                if action == "cancel":
+                    cancel_evt.set()
+                    return "skip"
+                if apply_all:
+                    sticky_policy = action
+                return action
+
+            for idx, src_uri in enumerate(uris):
+                if cancel_evt.is_set():
+                    break
+                src = Gio.File.new_for_uri(src_uri)
+                name = src.get_basename() or "salinan"
+                dst = dest_dir.get_child(name)
+
+                def on_prog(cur_name: str, _done: int, _tot: int) -> None:
+                    frac = min(1.0, (idx + 0.5) / total)
+                    GLib.idle_add(
+                        lambda c=cur_name, f=frac: (
+                            self.progress_lbl.set_text(f"{verb}: {c}"),
+                            self.progress_bar.set_fraction(f),
+                        )
+                        and False
+                    )
+
+                try:
+                    copy_or_move_recursive(
+                        src,
+                        dst,
+                        move=move,
+                        conflict_resolver=resolver,
+                        on_progress=on_prog,
+                        cancel_flag=cancel_evt,
+                    )
+                except GLib.Error as err:
+                    errors.append(f"{name}: {err.message}")
+                GLib.idle_add(lambda i=idx: self.progress_bar.set_fraction((i + 1) / total) and False)
+
+            def done_ui() -> bool:
+                if errors:
+                    self.show_error("Sebagian transfer gagal:\n" + "\n".join(errors[:5]))
+                self._finish_progress("Dibatalkan" if cancel_evt.is_set() else "")
+                return False
+
+            GLib.idle_add(done_ui)
+
+        threading.Thread(target=worker, daemon=True).start()
+
     def _paste_into(self, pane: FilePane) -> None:
         if not self.clipboard_uris or not pane.location.startswith(("file://", "sftp://", "smb://")):
             return
-        dest_dir = Gio.File.new_for_uri(pane.location)
-        for src_uri in self.clipboard_uris:
-            src = Gio.File.new_for_uri(src_uri)
-            name = src.get_basename() or "salinan"
-            dst = dest_dir.get_child(name)
-            try:
-                if self.clipboard_cut:
-                    src.move(dst, Gio.FileCopyFlags.NONE, None, None, None)
-                else:
-                    src.copy(dst, Gio.FileCopyFlags.NONE, None, None, None)
-            except GLib.Error as err:
-                self.show_error(f"Gagal menempel '{name}': {err.message}")
-        if self.clipboard_cut:
+        uris = list(self.clipboard_uris)
+        cut = self.clipboard_cut
+        if cut:
             self.clipboard_uris = []
             self.clipboard_cut = False
-        pane.refresh()
+        self.run_async_transfer(uris, pane.location, move=cut)
 
     def _create_folder(self, pane: FilePane) -> None:
         name = self._prompt_text("Folder Baru")
@@ -1735,14 +2208,34 @@ class FlowMintFilesWindow(Gtk.Window):
         parent = src.get_parent()
         if not parent:
             return
-        dst = parent.get_child(f"{entry['raw_name']} (salinan)")
-        try:
-            src.copy(dst, Gio.FileCopyFlags.NONE, None, None, None)
-            pane.refresh()
-        except GLib.Error as err:
-            self.show_error(f"Gagal menduplikat: {err.message}")
+        raw_name = entry.get("raw_name") or entry["name"]
+        stem = pathlib.Path(raw_name).stem if not entry["is_dir"] else raw_name
+        suffix = pathlib.Path(raw_name).suffix if not entry["is_dir"] else ""
+        dst = unique_dest_file(parent.get_child(f"{stem} (salinan){suffix}"))
+        cancel_evt = threading.Event()
+        self._start_progress(f"Menduplikat {entry['name']}...", cancel_evt)
+
+        def worker() -> None:
+            err_msg = ""
+            try:
+                copy_or_move_recursive(src, dst, move=False, cancel_flag=cancel_evt)
+            except GLib.Error as err:
+                err_msg = err.message
+
+            def done_ui() -> bool:
+                if err_msg:
+                    self.show_error(f"Gagal menduplikat: {err_msg}")
+                self._finish_progress()
+                return False
+
+            GLib.idle_add(done_ui)
+
+        threading.Thread(target=worker, daemon=True).start()
 
     def _trash_entries(self, pane: FilePane, entries: list[dict[str, Any]]) -> None:
+        if pane.location == "trash:///":
+            self._delete_permanently(pane, entries)
+            return
         for ent in entries:
             try:
                 Gio.File.new_for_uri(ent["uri"]).trash(None)
@@ -1750,16 +2243,122 @@ class FlowMintFilesWindow(Gtk.Window):
                 self.show_error(f"Gagal memindahkan ke Sampah: {err.message}")
         pane.refresh()
 
+    def _delete_permanently(self, pane: FilePane, entries: list[dict[str, Any]]) -> None:
+        if not entries:
+            return
+        msg = (
+            f"Hapus permanen '{entries[0]['name']}'? Tindakan ini tidak bisa dibatalkan."
+            if len(entries) == 1
+            else f"Hapus permanen {len(entries)} item terpilih? Tindakan ini tidak bisa dibatalkan."
+        )
+        dlg = Gtk.MessageDialog(
+            transient_for=self,
+            flags=0,
+            message_type=Gtk.MessageType.WARNING,
+            buttons=Gtk.ButtonsType.OK_CANCEL,
+            text=msg,
+        )
+        resp = dlg.run()
+        dlg.destroy()
+        if resp != Gtk.ResponseType.OK:
+            return
+        for ent in entries:
+            try:
+                delete_recursive(Gio.File.new_for_uri(ent["uri"]))
+            except GLib.Error as err:
+                self.show_error(f"Gagal menghapus permanen: {err.message}")
+        pane.refresh()
+
+    def _restore_entries(self, pane: FilePane, entries: list[dict[str, Any]]) -> None:
+        for ent in entries:
+            try:
+                restore_from_trash(ent["uri"])
+            except GLib.Error as err:
+                self.show_error(f"Gagal memulihkan '{ent['name']}': {err.message}")
+        pane.refresh()
+
+    def _empty_trash(self) -> None:
+        dlg = Gtk.MessageDialog(
+            transient_for=self,
+            flags=0,
+            message_type=Gtk.MessageType.WARNING,
+            buttons=Gtk.ButtonsType.OK_CANCEL,
+            text="Kosongkan seluruh isi Sampah secara permanen?",
+        )
+        resp = dlg.run()
+        dlg.destroy()
+        if resp != Gtk.ResponseType.OK:
+            return
+        try:
+            empty_trash()
+        except GLib.Error as err:
+            self.show_error(f"Gagal mengosongkan Sampah: {err.message}")
+        self.refresh_all_panes()
+
     def _compress_entries(self, pane: FilePane, entries: list[dict[str, Any]]) -> None:
         paths = [e["path"] for e in entries if e.get("path")]
-        if not paths or not shutil.which("zip"):
+        if not paths:
             return
         parent = pathlib.Path(paths[0]).parent
         out_name = self._prompt_text("Nama Arsip (.zip)", f"{pathlib.Path(paths[0]).stem}.zip")
         if not out_name:
             return
-        subprocess.run(["zip", "-r", out_name, *[pathlib.Path(p).name for p in paths]], cwd=str(parent), check=False)
-        pane.refresh()
+        if not out_name.lower().endswith(".zip"):
+            out_name += ".zip"
+        out_zip = str(parent / out_name)
+        self._start_progress(f"Mengompres ke {out_name}...")
+        self.progress_bar.pulse()
+
+        def worker() -> None:
+            err_msg = ""
+            try:
+                compress_to_zip(paths, out_zip)
+            except Exception as err:
+                err_msg = str(err)
+
+            def done_ui() -> bool:
+                if err_msg:
+                    self.show_error(f"Gagal mengompres: {err_msg}")
+                self._finish_progress()
+                return False
+
+            GLib.idle_add(done_ui)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _extract_entry(self, pane: FilePane, entry: dict[str, Any], to_subfolder: bool = False) -> None:
+        src_path = entry.get("path")
+        if not src_path:
+            return
+        parent = pathlib.Path(src_path).parent
+        if to_subfolder:
+            stem = pathlib.Path(src_path).name
+            for ext in ARCHIVE_EXTS:
+                if stem.lower().endswith(ext):
+                    stem = stem[: -len(ext)]
+                    break
+            dest_dir = str(parent / stem)
+        else:
+            dest_dir = str(parent)
+        self._start_progress(f"Mengekstrak {entry['name']}...")
+        self.progress_bar.pulse()
+
+        def worker() -> None:
+            err_msg = ""
+            try:
+                extract_archive(src_path, dest_dir)
+            except Exception as err:
+                err_msg = str(err)
+
+            def done_ui() -> bool:
+                if err_msg:
+                    self.show_error(f"Gagal mengekstrak: {err_msg}")
+                self._finish_progress()
+                return False
+
+            GLib.idle_add(done_ui)
+
+        threading.Thread(target=worker, daemon=True).start()
 
     def _set_tag(self, pane: FilePane, entries: list[dict[str, Any]], tag_name: str) -> None:
         tags = load_tags()
@@ -1786,19 +2385,32 @@ class FlowMintFilesWindow(Gtk.Window):
             mi.connect("activate", lambda *_: cb())
             menu.append(mi)
 
+        if pane.location == "trash:///":
+            if entries:
+                add_item("Pulihkan ke Lokasi Asli", lambda: self._restore_entries(pane, entries))
+                add_item("Hapus Permanen (Shift+Del)", lambda: self._delete_permanently(pane, entries))
+                menu.append(Gtk.SeparatorMenuItem())
+            add_item("Kosongkan Sampah", lambda: self._empty_trash())
+            add_item("Segarkan (F5)", lambda: pane.refresh())
+            menu.show_all()
+            menu.popup_at_pointer(event)
+            return
+
         if len(entries) == 1:
             ent = entries[0]
             add_item("Buka", lambda: pane._activate_entry(ent))
             if not ent["is_dir"]:
                 add_item("Buka dengan Aplikasi Lain...", lambda: self._open_with_dialog(ent))
+                if ent.get("path") and ent["name"].lower().endswith(ARCHIVE_EXTS):
+                    add_item("Ekstrak di Sini", lambda: self._extract_entry(pane, ent, to_subfolder=False))
+                    add_item("Ekstrak ke Folder...", lambda: self._extract_entry(pane, ent, to_subfolder=True))
             else:
                 add_item("Buka di Tab Baru", lambda: self.add_tab(ent["uri"]))
                 add_item("Buka di Terminal", lambda: self._open_terminal(ent["path"]))
                 add_item("Sematkan / Lepas di Sidebar", lambda: (toggle_bookmark(ent["uri"], ent["name"]), self.rebuild_sidebar()))
             menu.append(Gtk.SeparatorMenuItem())
             add_item("Ubah Nama (F2)", lambda: self._rename_entry(pane, ent))
-            if not ent["is_dir"]:
-                add_item("Duplikat", lambda: self._duplicate_entry(pane, ent))
+            add_item("Duplikat", lambda: self._duplicate_entry(pane, ent))
             add_item("Salin Path", lambda: Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(ent["path"] or ent["uri"], -1))
 
         if entries:
@@ -1806,6 +2418,7 @@ class FlowMintFilesWindow(Gtk.Window):
             add_item("Salin (Ctrl+C)", lambda: self._copy_entries(entries, cut=False))
             add_item("Kompres ke ZIP...", lambda: self._compress_entries(pane, entries))
             add_item("Buang ke Sampah (Del)", lambda: self._trash_entries(pane, entries))
+            add_item("Hapus Permanen (Shift+Del)", lambda: self._delete_permanently(pane, entries))
 
             tag_item = Gtk.MenuItem(label="Beri Tag Warna")
             tag_sub = Gtk.Menu()
