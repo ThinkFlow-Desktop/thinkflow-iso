@@ -52,12 +52,19 @@ with_slot = "[" + ", ".join(f"'{i}'" for i in items) + "]"
 subprocess.run(["gsettings", "set", "org.cinnamon.desktop.keybindings", "custom-list", with_slot], check=False)
 PY
 
+mkdir -p "${HOME}/.local/share/dbus-1/services"
+cat > "${HOME}/.local/share/dbus-1/services/org.freedesktop.FileManager1.service" <<EOF
+[D-BUS Service]
+Name=org.freedesktop.FileManager1
+Exec=${HOME}/.local/bin/flowmint-files
+EOF
+
 if command -v xdg-mime >/dev/null 2>&1; then
-    xdg-mime default nemo.desktop inode/directory
+    xdg-mime default flowmint-files.desktop inode/directory
 fi
 
 if command -v update-desktop-database >/dev/null 2>&1; then
     update-desktop-database "${HOME}/.local/share/applications" || true
 fi
 
-echo "FlowMint Fase 3 (Task Manager + Ctrl+Shift+Esc, Settings, Nemo default) berhasil dipasang."
+echo "FlowMint Fase 3 (Task Manager + Ctrl+Shift+Esc, Settings, FlowMint Files default) berhasil dipasang."

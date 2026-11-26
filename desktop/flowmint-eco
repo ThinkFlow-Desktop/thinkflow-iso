@@ -94,8 +94,8 @@ def set_eco(enabled: bool) -> None:
         extensions.append(CORNERS_UUID)
     _set("org.cinnamon", "enabled-extensions", _format_extensions(extensions))
     _set("org.cinnamon", "desktop-effects", "true" if state["desktop_effects"] else "false")
-    subprocess.run([str(DESKTOP_COMMAND), "start"], check=True)
     STATE_FILE.unlink()
+    subprocess.run([str(DESKTOP_COMMAND), "start"], check=True)
     print("Mode hemat nonaktif; desktop dipulihkan.")
 
 
