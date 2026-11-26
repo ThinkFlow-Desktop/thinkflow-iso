@@ -77,6 +77,9 @@ def stop() -> int:
 
 
 def start() -> int:
+    if (CONFIG_HOME / "flowmint" / "eco-state.json").is_file():
+        print("Mode hemat aktif; widget Conky ditunda.")
+        return 0
     executable = shutil.which("conky")
     if not executable:
         print("Conky belum terpasang.", file=sys.stderr)

@@ -21,7 +21,8 @@ rm -f "${HOME}/.local/bin/flowmint-mode" \
       "${HOME}/.local/bin/flowmint-desktop" \
       "${HOME}/.local/bin/flowmint-viz" \
       "${HOME}/.local/bin/flowmint-lyrics" \
-      "${HOME}/.config/autostart/flowmint-viz.desktop"
+      "${HOME}/.config/autostart/flowmint-viz.desktop" \
+      "${HOME}/.config/autostart/flowmint-eco-default.desktop"
 rm -f "${HOME}/.local/share/applications/flowmint-toggle-theme.desktop" \
       "${HOME}/.local/share/applications/flowmint-toggle-saver.desktop" \
       "${HOME}/.config/menus/applications-merged/flowsuite.menu" \

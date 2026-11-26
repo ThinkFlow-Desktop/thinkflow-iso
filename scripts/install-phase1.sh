@@ -103,6 +103,16 @@ X-GNOME-Autostart-enabled=true
 NoDisplay=true
 EOF
 
+cat > "${HOME}/.config/autostart/flowmint-eco-default.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=FlowMint Eco Default
+Exec=${HOME}/.local/bin/flowmint-mode saver-on
+X-GNOME-Autostart-Delay=2
+X-GNOME-Autostart-enabled=true
+NoDisplay=true
+EOF
+
 for desktop in flowmint-toggle-theme.desktop flowmint-toggle-saver.desktop; do
     sed "s|Exec=flowmint-mode|Exec=${HOME}/.local/bin/flowmint-mode|g" \
         "${REPO_ROOT}/assets/desktop/${desktop}" > "${HOME}/.local/share/applications/${desktop}"
