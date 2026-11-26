@@ -135,6 +135,8 @@ class TestPhase1(unittest.TestCase):
             REPO_ROOT / "shell/notifications/flowmint-notif@flowmint/extension.js"
         ).read_text(encoding="utf-8")
         self.assertIn("_bannerBox.add_actor", notif_js)
+        self.assertIn("_forceDismissCurrent", notif_js)
+        self.assertIn("_scheduleHardDismiss", notif_js)
         self.assertNotIn("actor.add_child", notif_js)
 
         install_sh = (REPO_ROOT / "scripts/install-phase1.sh").read_text(encoding="utf-8")

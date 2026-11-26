@@ -46,7 +46,7 @@
     height: 64px;
     border-radius: 32px;
     background-size: cover;
-    background-position: center;
+    background-position: 0px 0px;
     background-color: transparent;
     box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35);
 }
