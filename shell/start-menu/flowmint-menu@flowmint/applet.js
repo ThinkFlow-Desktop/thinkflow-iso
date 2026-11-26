@@ -290,6 +290,7 @@ class FlowMintMenuApplet extends Applet.TextIconApplet {
             "flowmint-update.desktop",
             "flowmint-drivers.desktop",
             "flowmint-taskmanager.desktop",
+            "flowmint-files.desktop",
             "flowmint-android-window.desktop",
             "nectarlink.desktop",
         ];

@@ -120,6 +120,24 @@ class TestPhase3(unittest.TestCase):
         self.assertGreater(checked, 0) if src.lookup("org.cinnamon.desktop.interface", True) else None
         del gi
 
+    def test_files_backend(self):
+        fm = load_module("flowmint_files", REPO_ROOT / "apps/files/flowmint_files.py")
+        self.assertEqual(fm.human_size(1024), "1.0 KB")
+        self.assertEqual(fm.human_size(512), "512 B")
+        with tempfile.TemporaryDirectory() as tmp:
+            p = pathlib.Path(tmp)
+            (p / "alpha.txt").write_text("hello", encoding="utf-8")
+            (p / ".secret").write_text("hidden", encoding="utf-8")
+            (p / "sub").mkdir()
+            visible = fm.list_directory_entries(p.as_uri(), show_hidden=False, tags_map={})
+            self.assertEqual([e["name"] for e in visible], ["sub", "alpha.txt"])
+            all_items = fm.list_directory_entries(p.as_uri(), show_hidden=True, tags_map={})
+            self.assertEqual([e["name"] for e in all_items], ["sub", ".secret", "alpha.txt"])
+            filtered = fm.list_directory_entries(p.as_uri(), show_hidden=False, query="alp", tags_map={})
+            self.assertEqual([e["name"] for e in filtered], ["alpha.txt"])
+            self.assertTrue(any(d["path"] == "/" for d in fm.list_drives()))
+            self.assertIsNotNone(fm.get_git_summary(str(REPO_ROOT)))
+
     def test_phase3_scripts_syntax(self):
         for name in ("install-phase3.sh", "rollback-phase3.sh"):
             sh = REPO_ROOT / "scripts" / name

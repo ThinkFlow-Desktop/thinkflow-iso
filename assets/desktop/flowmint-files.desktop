@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[Desktop Entry]
+Type=Application
+Name=FlowMint Files
+GenericName=File Manager
+Comment=Pengelola berkas modern bergaya Files dengan mesin GIO/GVfs untuk FlowMint
+Exec=flowmint-files %U
+Icon=system-file-manager
+Terminal=false
+Categories=System;Utility;FileManager;
+Keywords=file;folder;explorer;nemo;files;manager;
+StartupNotify=true
