@@ -428,54 +428,125 @@ def toggle_startup_app(filename: str, enabled: bool) -> pathlib.Path:
 
 
 def run_gui() -> int:
+    import cairo
+    import math
     import gi
 
     gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
     from gi.repository import Gdk, GLib, Gtk
 
     CSS = b"""
     window.tm-win {
-        background-color: #09090B;
+        background-color: #08080B;
         color: #F2F2F5;
     }
+    headerbar.tm-header {
+        background-color: #0D0D12;
+        background-image: none;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+        padding: 4px 10px;
+    }
+    .tm-search {
+        border-radius: 999px;
+        background-color: rgba(255, 255, 255, 0.06);
+        border: 1px solid rgba(255, 255, 255, 0.09);
+        padding: 4px 12px;
+        color: #F2F2F5;
+    }
+    .tm-search:focus {
+        border-color: rgba(226, 35, 26, 0.75);
+    }
+    .tm-pill-btn {
+        border-radius: 999px;
+        padding: 5px 13px;
+        border: 1px solid rgba(255, 255, 255, 0.10);
+        background-color: rgba(255, 255, 255, 0.05);
+        background-image: none;
+        color: #F2F2F5;
+        box-shadow: none;
+    }
+    .tm-pill-btn:hover {
+        background-color: rgba(255, 255, 255, 0.11);
+    }
+    .tm-danger-btn {
+        border-radius: 999px;
+        padding: 5px 14px;
+        border: 1px solid rgba(226, 35, 26, 0.55);
+        background-color: rgba(226, 35, 26, 0.22);
+        background-image: none;
+        color: #FFE4E6;
+        font-weight: 600;
+        box-shadow: none;
+    }
+    .tm-danger-btn:hover {
+        background-color: rgba(226, 35, 26, 0.38);
+    }
     .tm-nav {
-        background-color: #0D0D11;
-        padding: 8px 6px;
+        background-color: #0B0B10;
+        padding: 12px 8px;
+        border-right: 1px solid rgba(255, 255, 255, 0.06);
     }
     .tm-nav-btn {
-        border-radius: 6px;
-        padding: 8px 12px;
-        border: none;
+        border-radius: 8px;
+        padding: 9px 12px;
+        border: 1px solid transparent;
         background-image: none;
         background-color: transparent;
+        color: #B4B4BE;
         box-shadow: none;
     }
     .tm-nav-btn:hover {
-        background-color: rgba(255, 255, 255, 0.08);
+        background-color: rgba(255, 255, 255, 0.06);
+        color: #F2F2F5;
     }
     .tm-nav-active {
-        background-color: rgba(230, 0, 18, 0.20);
-        border-left: 3px solid #e60012;
-        font-weight: bold;
+        background-color: rgba(226, 35, 26, 0.16);
+        border: 1px solid rgba(226, 35, 26, 0.38);
+        color: #FFFFFF;
+        font-weight: 600;
+    }
+    .tm-kpi-card {
+        border-radius: 10px;
+        padding: 10px 14px;
+        background-color: rgba(255, 255, 255, 0.035);
+        border: 1px solid rgba(255, 255, 255, 0.07);
     }
     .tm-perf-card {
-        border-radius: 8px;
-        padding: 8px 10px;
-        border: 1px solid rgba(255, 255, 255, 0.08);
+        border-radius: 10px;
+        padding: 10px 12px;
+        border: 1px solid rgba(255, 255, 255, 0.07);
         background-color: rgba(255, 255, 255, 0.03);
         background-image: none;
         box-shadow: none;
     }
     .tm-perf-card:hover {
-        background-color: rgba(255, 255, 255, 0.08);
+        background-color: rgba(255, 255, 255, 0.07);
     }
     .tm-perf-card-active {
-        background-color: rgba(230, 0, 18, 0.16);
-        border-color: rgba(230, 0, 18, 0.65);
+        background-color: rgba(226, 35, 26, 0.15);
+        border-color: rgba(226, 35, 26, 0.65);
     }
     .tm-summary-bar {
-        padding: 8px 14px;
-        background-color: rgba(255, 255, 255, 0.03);
+        padding: 12px 16px;
+        background-color: transparent;
+    }
+    treeview.view {
+        background-color: #09090D;
+        color: #E8E8EE;
+    }
+    treeview.view:selected {
+        background-color: rgba(226, 35, 26, 0.28);
+        color: #FFFFFF;
+    }
+    treeview.view header button {
+        background-color: #101016;
+        background-image: none;
+        border: none;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+        padding: 7px 10px;
+        color: #9CA3AF;
+        font-weight: 600;
     }
     """
     provider = Gtk.CssProvider()
@@ -527,16 +598,30 @@ def run_gui() -> int:
             alloc = self.get_allocation()
             w, h = float(alloc.width), float(alloc.height)
             r, g, b = self._color
+            rad = 8.0 if self._mini else 12.0
+
+            def rounded_path() -> None:
+                cr.new_sub_path()
+                cr.arc(w - rad, rad, rad, -math.pi / 2, 0)
+                cr.arc(w - rad, h - rad, rad, 0, math.pi / 2)
+                cr.arc(rad, h - rad, rad, math.pi / 2, math.pi)
+                cr.arc(rad, rad, rad, math.pi, 3 * math.pi / 2)
+                cr.close_path()
+
+            cr.save()
+            rounded_path()
+            cr.clip()
 
             # Background
-            cr.set_source_rgba(0.08, 0.08, 0.11, 0.55)
+            cr.set_source_rgba(0.06, 0.06, 0.09, 0.85)
             cr.rectangle(0, 0, w, h)
             cr.fill()
 
-            # Gridlines
-            cr.set_source_rgba(r, g, b, 0.22 if not self._mini else 0.15)
+            # Subtle dashed gridlines
+            cr.set_source_rgba(1.0, 1.0, 1.0, 0.06 if not self._mini else 0.05)
             cr.set_line_width(1.0)
-            steps = 4 if self._mini else 10
+            cr.set_dash([3.0, 4.0])
+            steps = 4 if self._mini else 8
             for i in range(1, steps):
                 x = w * i / steps
                 cr.move_to(x, 0)
@@ -547,41 +632,56 @@ def run_gui() -> int:
                 cr.move_to(0, y)
                 cr.line_to(w, y)
             cr.stroke()
-
-            # Border
-            cr.set_source_rgba(r, g, b, 0.65)
-            cr.set_line_width(1.2)
-            cr.rectangle(0.5, 0.5, w - 1.0, h - 1.0)
-            cr.stroke()
+            cr.set_dash([])
 
             pts = list(self._history)
-            if len(pts) < 2:
-                return
-            peak = max(self._max_val, max(pts) * 1.15) if self._max_val <= 0 else self._max_val
-            peak = max(peak, 1.0)
-            n = len(pts)
+            if len(pts) >= 2:
+                peak = max(self._max_val, max(pts) * 1.15) if self._max_val <= 0 else self._max_val
+                peak = max(peak, 1.0)
+                n = len(pts)
 
-            # Filled area
-            cr.move_to(0, h)
-            for idx, val in enumerate(pts):
-                x = w * idx / (n - 1)
-                y = h - (min(val, peak) / peak) * (h - 2.0) - 1.0
-                cr.line_to(x, y)
-            cr.line_to(w, h)
-            cr.close_path()
-            cr.set_source_rgba(r, g, b, 0.24)
-            cr.fill()
-
-            # Stroke curve
-            cr.set_source_rgba(r, g, b, 0.95)
-            cr.set_line_width(1.5 if self._mini else 2.0)
-            for idx, val in enumerate(pts):
-                x = w * idx / (n - 1)
-                y = h - (min(val, peak) / peak) * (h - 2.0) - 1.0
-                if idx == 0:
-                    cr.move_to(x, y)
-                else:
+                # Smooth vertical gradient fill
+                grad = cairo.LinearGradient(0, 0, 0, h)
+                grad.add_color_stop_rgba(0.0, r, g, b, 0.36)
+                grad.add_color_stop_rgba(1.0, r, g, b, 0.02)
+                cr.move_to(0, h)
+                last_x, last_y = 0.0, h
+                for idx, val in enumerate(pts):
+                    x = w * idx / (n - 1)
+                    y = h - (min(val, peak) / peak) * (h - 6.0) - 3.0
                     cr.line_to(x, y)
+                    last_x, last_y = x, y
+                cr.line_to(w, h)
+                cr.close_path()
+                cr.set_source(grad)
+                cr.fill()
+
+                # Stroke curve
+                cr.set_source_rgba(r, g, b, 0.95)
+                cr.set_line_width(1.6 if self._mini else 2.2)
+                for idx, val in enumerate(pts):
+                    x = w * idx / (n - 1)
+                    y = h - (min(val, peak) / peak) * (h - 6.0) - 3.0
+                    if idx == 0:
+                        cr.move_to(x, y)
+                    else:
+                        cr.line_to(x, y)
+                cr.stroke()
+
+                if not self._mini:
+                    cr.set_source_rgba(r, g, b, 0.25)
+                    cr.arc(last_x, last_y, 7.0, 0, 2 * math.pi)
+                    cr.fill()
+                    cr.set_source_rgba(1.0, 1.0, 1.0, 0.95)
+                    cr.arc(last_x, last_y, 3.0, 0, 2 * math.pi)
+                    cr.fill()
+
+            cr.restore()
+
+            # Rounded border
+            cr.set_source_rgba(r, g, b, 0.38 if self._mini else 0.48)
+            cr.set_line_width(1.1)
+            rounded_path()
             cr.stroke()
 
     class Win11TaskManager(Gtk.Window):
@@ -613,28 +713,45 @@ def run_gui() -> int:
             self._gov_dry_run = True
             self._gov_log: list[dict] = []
 
-            # HeaderBar (OLED top bar with search + Bidik Jendela + Run New Task + End Task)
+            # HeaderBar (OLED liquid-glass top bar with search + Bidik Jendela + Run + End Task)
             hb = Gtk.HeaderBar()
+            hb.get_style_context().add_class("tm-header")
             hb.set_show_close_button(True)
             hb.set_title("FlowMint Task Manager")
 
             self._search = Gtk.SearchEntry()
+            self._search.get_style_context().add_class("tm-search")
             self._search.set_placeholder_text("Cari proses atau PID...")
-            self._search.set_size_request(260, -1)
+            self._search.set_size_request(280, -1)
             self._search.connect("search-changed", self._on_search_changed)
             hb.set_custom_title(self._search)
 
-            pick_btn = Gtk.Button(label="Bidik Jendela")
-            pick_btn.set_tooltip_text("Klik jendela di layar untuk menemukan prosesnya (ala Process Explorer / RustWTM)")
+            pick_btn = Gtk.Button()
+            pick_btn.get_style_context().add_class("tm-pill-btn")
+            pick_box = Gtk.Box(spacing=6)
+            pick_box.pack_start(Gtk.Image.new_from_icon_name("find-location-symbolic", Gtk.IconSize.MENU), False, False, 0)
+            pick_box.pack_start(Gtk.Label(label="Bidik Jendela"), False, False, 0)
+            pick_btn.add(pick_box)
+            pick_btn.set_tooltip_text("Klik jendela di layar untuk menemukan prosesnya")
             pick_btn.connect("clicked", self._on_pick_window)
             hb.pack_start(pick_btn)
 
-            run_btn = Gtk.Button(label="Jalankan tugas baru")
+            run_btn = Gtk.Button()
+            run_btn.get_style_context().add_class("tm-pill-btn")
+            run_box = Gtk.Box(spacing=6)
+            run_box.pack_start(Gtk.Image.new_from_icon_name("system-run-symbolic", Gtk.IconSize.MENU), False, False, 0)
+            run_box.pack_start(Gtk.Label(label="Jalankan"), False, False, 0)
+            run_btn.add(run_box)
+            run_btn.set_tooltip_text("Jalankan tugas baru")
             run_btn.connect("clicked", self._on_run_new_task)
             hb.pack_end(run_btn)
 
-            self._end_btn = Gtk.Button(label="Akhiri tugas")
-            self._end_btn.get_style_context().add_class("destructive-action")
+            self._end_btn = Gtk.Button()
+            self._end_btn.get_style_context().add_class("tm-danger-btn")
+            end_box = Gtk.Box(spacing=6)
+            end_box.pack_start(Gtk.Image.new_from_icon_name("process-stop-symbolic", Gtk.IconSize.MENU), False, False, 0)
+            end_box.pack_start(Gtk.Label(label="Akhiri Tugas"), False, False, 0)
+            self._end_btn.add(end_box)
             self._end_btn.connect("clicked", self._on_end_process)
             hb.pack_end(self._end_btn)
 
@@ -713,19 +830,31 @@ def run_gui() -> int:
         def _build_processes_page(self) -> Gtk.Box:
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
 
-            summary = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=20)
+            summary = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
             summary.get_style_context().add_class("tm-summary-bar")
-            self._sum_cpu = Gtk.Label(xalign=0)
-            self._sum_ram = Gtk.Label(xalign=0)
-            self._sum_cnt = Gtk.Label(xalign=0)
-            for lbl in (self._sum_cpu, self._sum_ram, self._sum_cnt):
-                summary.pack_start(lbl, False, False, 0)
+
+            def kpi_card(title: str) -> Gtk.Label:
+                card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+                card.get_style_context().add_class("tm-kpi-card")
+                tl = Gtk.Label(xalign=0)
+                tl.set_markup(f"<span size='small' alpha='65%'>{title}</span>")
+                vl = Gtk.Label(xalign=0)
+                card.pack_start(tl, False, False, 0)
+                card.pack_start(vl, False, False, 0)
+                summary.pack_start(card, True, True, 0)
+                return vl
+
+            self._sum_cpu = kpi_card("CPU TOTAL")
+            self._sum_ram = kpi_card("MEMORI TERPAKAI")
+            self._sum_cnt = kpi_card("PROSES &amp; SUHU")
+
             tree_btn = Gtk.ToggleButton(label="Pohon Proses")
+            tree_btn.get_style_context().add_class("tm-pill-btn")
+            tree_btn.set_valign(Gtk.Align.CENTER)
             tree_btn.set_tooltip_text("Tampilkan hierarki induk-anak proses")
             tree_btn.connect("toggled", lambda w: (setattr(self, "_tree_mode", w.get_active()), self._tick()))
             summary.pack_end(tree_btn, False, False, 0)
             box.pack_start(summary, False, False, 0)
-            box.pack_start(Gtk.Separator(), False, False, 0)
 
             # Store: pid, name, cpu, rss, stat, user, args
             self._proc_store = Gtk.ListStore(int, str, float, float, str, str, str)
@@ -735,14 +864,27 @@ def run_gui() -> int:
 
             self._proc_view = Gtk.TreeView(model=self._proc_sort)
             self._proc_view.connect("button-press-event", self._on_proc_button_press)
-            for title, idx, width in [
-                ("Nama", 1, 250),
-                ("Status", 4, 80),
-                ("CPU (%)", 2, 95),
-                ("Memori (MiB)", 3, 120),
-                ("PID", 0, 80),
+
+            def _fmt_cpu(_col, cell, model, it, _data):
+                val = float(model[it][2])
+                cell.set_property("text", f"{val:.1f}%")
+                cell.set_property("foreground", "#FF6B6B" if val >= 25.0 else ("#FBBF24" if val >= 5.0 else "#D1D5DB"))
+
+            def _fmt_mem(_col, cell, model, it, _data):
+                val = float(model[it][3])
+                cell.set_property("text", f"{val:.1f} MiB")
+
+            for title, idx, width, fmt in [
+                ("Nama Proses", 1, 270, None),
+                ("Status", 4, 80, None),
+                ("CPU", 2, 95, _fmt_cpu),
+                ("Memori", 3, 120, _fmt_mem),
+                ("PID", 0, 80, None),
             ]:
-                col = Gtk.TreeViewColumn(title, Gtk.CellRendererText(), text=idx)
+                rend = Gtk.CellRendererText(ypad=6, xpad=10)
+                col = Gtk.TreeViewColumn(title, rend, text=idx)
+                if fmt is not None:
+                    col.set_cell_data_func(rend, fmt)
                 col.set_sort_column_id(idx)
                 col.set_min_width(width)
                 col.set_resizable(True)
@@ -1386,12 +1528,15 @@ def run_gui() -> int:
                         sel.select_path(Gtk.TreePath(i))
                         break
 
-            # Summary bar & mini cards
-            self._sum_cpu.set_markup(f"<b>CPU:</b> {cpu_pct:.1f}%")
+            # Summary KPI cards & mini cards
+            temp = read_cpu_temperature()
+            temp_s = f"  •  {temp:.0f}°C" if temp is not None else ""
+            self._sum_cpu.set_markup(f"<span size='large' weight='bold'>{cpu_pct:.1f}%</span>")
             self._sum_ram.set_markup(
-                f"<b>Memori:</b> {mem['mem_used_mib']/1024:.1f} / {mem['mem_total_mib']/1024:.1f} GiB ({mem['mem_pct']:.0f}%)"
+                f"<span size='large' weight='bold'>{mem['mem_used_mib']/1024:.1f} / {mem['mem_total_mib']/1024:.1f} GiB</span> "
+                f"<span alpha='70%'>({mem['mem_pct']:.0f}%)</span>"
             )
-            self._sum_cnt.set_markup(f"<b>Proses:</b> {len(rows)}")
+            self._sum_cnt.set_markup(f"<span size='large' weight='bold'>{len(rows)}</span> <span alpha='75%'>{temp_s}</span>")
 
             self._card_sub["cpu"].set_text(f"{cpu_pct:.0f}%  •  {os.cpu_count() or 1} thread")
             self._card_sub["ram"].set_text(
