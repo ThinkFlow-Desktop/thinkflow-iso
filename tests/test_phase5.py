@@ -41,6 +41,21 @@ class TestPhase5(unittest.TestCase):
         upds = st.parse_flatpak_updates("OBS Studio\tcom.obsproject.Studio\t31.0.0\n")
         self.assertEqual(upds[0]["version"], "31.0.0")
 
+        gh_hits = st.parse_github_search({"items": [{"full_name": "owner/app", "name": "app", "stargazers_count": 42, "description": "demo"}]})
+        self.assertEqual(gh_hits[0]["source"], "github")
+        self.assertEqual(gh_hits[0]["package"], "owner/app")
+
+        asset = st.pick_github_linux_asset({
+            "tag_name": "v1.2.0",
+            "assets": [
+                {"name": "app-win64.exe", "browser_download_url": "https://example.com/app.exe"},
+                {"name": "app-1.2.0-amd64.deb", "browser_download_url": "https://example.com/app.deb"},
+                {"name": "app-1.2.0-x86_64.AppImage", "browser_download_url": "https://example.com/app.AppImage"},
+            ],
+        })
+        self.assertEqual(asset["kind"], "deb")
+        self.assertEqual(asset["tag"], "v1.2.0")
+
     def test_drivers_lspci_parser(self):
         dr = load_module("flowmint_drivers", REPO_ROOT / "apps/drivers/flowmint_drivers.py")
         sample = (

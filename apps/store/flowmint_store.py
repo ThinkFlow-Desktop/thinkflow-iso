@@ -5,10 +5,18 @@
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
 import threading
+from typing import Any
+import urllib.error
+import urllib.parse
+import urllib.request
+
+GITHUB_REG_FILE = pathlib.Path(os.environ.get("XDG_CONFIG_HOME", pathlib.Path.home() / ".config")) / "flowmint/github-installed.json"
+GITHUB_APP_DIR = pathlib.Path.home() / ".local/share/flowmint/github-apps"
 
 
 def locate_catalog() -> pathlib.Path:
@@ -116,6 +124,90 @@ def parse_flatpak_search(raw: str, limit: int = 20) -> list[dict[str, str]]:
     return items
 
 
+def load_github_registry(path: pathlib.Path = GITHUB_REG_FILE) -> dict[str, dict[str, str]]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def save_github_registry(reg: dict[str, dict[str, str]], path: pathlib.Path = GITHUB_REG_FILE) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(reg, indent=2), encoding="utf-8")
+    tmp.replace(path)
+
+
+def _github_api_json(url: str) -> Any:
+    req = urllib.request.Request(
+        url,
+        headers={"Accept": "application/vnd.github+json", "User-Agent": "FlowMint-Store/1.0"},
+    )
+    with urllib.request.urlopen(req, timeout=8) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def parse_github_search(data: dict, limit: int = 10) -> list[dict[str, str]]:
+    items: list[dict[str, str]] = []
+    for repo in (data.get("items") or [])[:limit]:
+        full = str(repo.get("full_name", "")).strip()
+        if not full:
+            continue
+        stars = int(repo.get("stargazers_count", 0))
+        desc = str(repo.get("description") or "Repositori GitHub").strip()
+        items.append({
+            "id": f"github:{full}",
+            "name": str(repo.get("name") or full),
+            "category": "Hasil Pencarian",
+            "source": "github",
+            "package": full,
+            "binary": "",
+            "icon": "emblem-downloads",
+            "description": f"★ {stars:,} • {full} — {desc}",
+        })
+    return items
+
+
+def search_github_repos(query: str) -> list[dict[str, str]]:
+    q = query.strip()
+    m = re.match(r"^(?:https?://github\.com/)?([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git|/.*)?$", q)
+    if m:
+        slug = m.group(1)
+        try:
+            repo = _github_api_json(f"https://api.github.com/repos/{slug}")
+            return parse_github_search({"items": [repo]}, limit=1)
+        except Exception:
+            pass
+    try:
+        url = f"https://api.github.com/search/repositories?q={urllib.parse.quote(q)}&sort=stars&per_page=10"
+        return parse_github_search(_github_api_json(url), limit=10)
+    except Exception:
+        return []
+
+
+def pick_github_linux_asset(release_data: dict) -> dict[str, str] | None:
+    tag = str(release_data.get("tag_name") or "").strip()
+    assets = release_data.get("assets") or []
+    best_deb: dict[str, str] | None = None
+    best_appimg: dict[str, str] | None = None
+    bad_tokens = ("arm64", "aarch64", "armv7", "i386", "win32", "win64", "windows", "macos", "darwin", ".sha256", ".sig", ".asc", ".zsync")
+
+    for ast_item in assets:
+        name = str(ast_item.get("name") or "")
+        url = str(ast_item.get("browser_download_url") or "")
+        low = name.lower()
+        if not url or any(tok in low for tok in bad_tokens):
+            continue
+        if low.endswith(".deb"):
+            if "amd64" in low or "x86_64" in low or best_deb is None:
+                best_deb = {"tag": tag, "name": name, "url": url, "kind": "deb"}
+        elif low.endswith(".appimage"):
+            if "x86_64" in low or "amd64" in low or best_appimg is None:
+                best_appimg = {"tag": tag, "name": name, "url": url, "kind": "appimage"}
+    return best_deb or best_appimg
+
+
 def search_live_repos(query: str) -> list[dict[str, str]]:
     q = query.strip()
     if len(q) < 2:
@@ -131,10 +223,12 @@ def search_live_repos(query: str) -> list[dict[str, str]]:
             capture_output=True, text=True, check=False,
         )
         results.extend(parse_flatpak_search(fp_res.stdout, limit=20))
+
+    results.extend(search_github_repos(q))
     return results
 
 
-def is_app_installed(item: dict[str, str], flatpaks: dict[str, str]) -> bool:
+def is_app_installed(item: dict[str, str], flatpaks: dict[str, str], gh_reg: dict[str, dict[str, str]] | None = None) -> bool:
     src = item.get("source", "")
     if src == "apt":
         bin_name = item.get("binary", "")
@@ -144,6 +238,9 @@ def is_app_installed(item: dict[str, str], flatpaks: dict[str, str]) -> bool:
         return res.returncode == 0
     if src == "flatpak":
         return item["package"] in flatpaks or (bool(item.get("binary")) and bool(shutil.which(item["binary"])))
+    if src == "github":
+        reg = gh_reg if gh_reg is not None else load_github_registry()
+        return item["package"] in reg
     if src == "wine-prefix":
         return pathlib.Path(item["package"]).is_dir()
     return False
@@ -162,22 +259,32 @@ def build_install_command(item: dict[str, str], local_file: str = "") -> list[st
     return []
 
 
-def build_uninstall_command(item: dict[str, str]) -> list[str]:
+def build_uninstall_command(item: dict[str, str], gh_reg: dict[str, dict[str, str]] | None = None) -> list[str]:
     src = item["source"]
     if src == "apt":
         return ["pkexec", "apt-get", "remove", "-y", item["package"]]
     if src == "flatpak":
         return ["flatpak", "uninstall", "-y", item["package"]]
+    if src == "github":
+        reg = gh_reg if gh_reg is not None else load_github_registry()
+        entry = reg.get(item["package"], {})
+        if entry.get("kind") == "deb" and entry.get("deb_pkg"):
+            return ["pkexec", "apt-get", "remove", "-y", entry["deb_pkg"]]
     return []
 
 
-def build_launch_command(item: dict[str, str]) -> list[str]:
+def build_launch_command(item: dict[str, str], gh_reg: dict[str, dict[str, str]] | None = None) -> list[str]:
     src = item.get("source", "")
     if src == "apt":
         cmd = item.get("binary") or item.get("package", "")
         return [cmd] if cmd and shutil.which(cmd) else []
     if src == "flatpak" and item.get("package"):
         return ["flatpak", "run", item["package"]]
+    if src == "github":
+        reg = gh_reg if gh_reg is not None else load_github_registry()
+        entry = reg.get(item.get("package", ""), {})
+        exe = entry.get("exec", "")
+        return [exe] if exe and shutil.which(exe) or (exe and os.path.isfile(exe)) else []
     return []
 
 
@@ -196,6 +303,29 @@ def parse_flatpak_updates(raw: str) -> list[dict[str, str]]:
                 "description": f"Pembaruan Flatpak tersedia ({cols[2].strip() if len(cols) > 2 else 'terbaru'})",
             })
     return updates
+
+
+def list_github_updates(reg: dict[str, dict[str, str]] | None = None) -> list[dict[str, str]]:
+    items: list[dict[str, str]] = []
+    loaded = reg if reg is not None else load_github_registry()
+    for slug, info in loaded.items():
+        cur_tag = str(info.get("tag") or "")
+        try:
+            rel = _github_api_json(f"https://api.github.com/repos/{slug}/releases/latest")
+            asset = pick_github_linux_asset(rel)
+            if asset and asset["tag"] and asset["tag"] != cur_tag:
+                items.append({
+                    "id": f"github:{slug}",
+                    "name": info.get("name") or slug,
+                    "source": "github",
+                    "package": slug,
+                    "version": f"{cur_tag or '?'} → {asset['tag']}",
+                    "icon": "emblem-downloads",
+                    "description": f"Rilis baru GitHub tersedia: {asset['tag']} ({asset['name']})",
+                })
+        except Exception:
+            continue
+    return items
 
 
 def list_available_updates() -> list[dict[str, str]]:
@@ -223,6 +353,7 @@ def list_available_updates() -> list[dict[str, str]]:
                     "icon": "package-x-generic",
                     "description": f"Pembaruan APT tersedia ({ver})",
                 })
+    updates.extend(list_github_updates())
     return updates
 
 
@@ -384,7 +515,7 @@ def run_gui() -> int:
             search_box = Gtk.Box(spacing=6)
             self._search = Gtk.SearchEntry()
             self._search.get_style_context().add_class("fs-search")
-            self._search.set_placeholder_text("Cari aplikasi, game, alat (Enter untuk APT & Flathub)...")
+            self._search.set_placeholder_text("Cari aplikasi atau owner/repo (Enter untuk APT, Flathub & GitHub)...")
             self._search.set_size_request(380, -1)
             self._search.connect("search-changed", self._on_search_local)
             self._search.connect("activate", lambda _w: self._on_search_live())
@@ -598,6 +729,17 @@ def run_gui() -> int:
                             "icon": "system-software-install",
                             "description": f"Terpasang via Flatpak ({app_id})",
                         })
+                for slug, ginfo in sorted(load_github_registry().items(), key=lambda kv: kv[1].get("name", kv[0]).lower()):
+                    items.append({
+                        "id": f"github:{slug}",
+                        "name": ginfo.get("name", slug),
+                        "category": "Terpasang",
+                        "source": "github",
+                        "package": slug,
+                        "binary": "",
+                        "icon": "emblem-downloads",
+                        "description": f"GitHub Release ({ginfo.get('tag', 'terpasang')}) • {slug}",
+                    })
                 items.extend(list_wine_prefixes())
                 if q:
                     items = [i for i in items if q in i["name"].lower() or q in i["description"].lower()]
@@ -855,12 +997,93 @@ def run_gui() -> int:
                 if resp != Gtk.ResponseType.OK or not local_file:
                     return
 
+            if item["source"] == "github":
+                self._install_github_release(item)
+                return
+
             cmd = build_install_command(item, local_file=local_file)
             if item["source"] in ("wine", "apk"):
                 subprocess.Popen(cmd)
                 self._status.set_text(f"Menjalankan {item['name']}...")
                 return
             self._run_stream(cmd, f"Memasang {item['name']} ({item['source']})")
+
+        def _install_github_release(self, item: dict[str, str]):
+            slug = item["package"]
+            self._busy = True
+            self._spinner.show()
+            self._spinner.start()
+            self._render_items()
+            self._log_buf.set_text(f"=== Mengunduh rilis terbaru GitHub: {slug} ===\n")
+            self._status.set_text(f"Mengambil info rilis {slug}...")
+
+            def worker():
+                try:
+                    rel = _github_api_json(f"https://api.github.com/repos/{slug}/releases/latest")
+                    asset = pick_github_linux_asset(rel)
+                    if not asset:
+                        GLib.idle_add(self._append_log, "Tidak ditemukan aset Linux (.deb / .AppImage) x86_64 pada rilis terbaru.\n")
+                        GLib.idle_add(self._on_op_done, f"Pasang {slug}", 1)
+                        return
+
+                    GLib.idle_add(self._append_log, f"Rilis {asset['tag']}: mengunduh {asset['name']}...\n")
+                    safe_slug = slug.replace("/", "__")
+                    app_dir = GITHUB_APP_DIR / safe_slug
+                    app_dir.mkdir(parents=True, exist_ok=True)
+                    dest = app_dir / asset["name"]
+                    req = urllib.request.Request(asset["url"], headers={"User-Agent": "FlowMint-Store/1.0"})
+                    with urllib.request.urlopen(req, timeout=60) as resp, dest.open("wb") as out_f:
+                        shutil.copyfileobj(resp, out_f)
+
+                    reg = load_github_registry()
+                    if asset["kind"] == "deb":
+                        GLib.idle_add(self._append_log, f"Memasang paket .deb via apt...\n")
+                        deb_pkg = subprocess.run(
+                            ["dpkg-deb", "-f", str(dest), "Package"], capture_output=True, text=True, check=False
+                        ).stdout.strip()
+                        proc = subprocess.Popen(
+                            ["pkexec", "apt-get", "install", "-y", str(dest)],
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                        )
+                        assert proc.stdout is not None
+                        for line in proc.stdout:
+                            GLib.idle_add(self._append_log, line)
+                        rc = proc.wait()
+                        if rc == 0:
+                            reg[slug] = {
+                                "name": item["name"],
+                                "tag": asset["tag"],
+                                "asset": asset["name"],
+                                "kind": "deb",
+                                "deb_pkg": deb_pkg,
+                                "exec": deb_pkg,
+                            }
+                            save_github_registry(reg)
+                        GLib.idle_add(self._on_op_done, f"Pasang {item['name']} ({asset['tag']})", rc)
+                    else:
+                        dest.chmod(0o755)
+                        desk = pathlib.Path.home() / f".local/share/applications/flowmint-gh-{safe_slug}.desktop"
+                        desk.parent.mkdir(parents=True, exist_ok=True)
+                        desk.write_text(
+                            f"[Desktop Entry]\nType=Application\nName={item['name']}\nExec={dest}\nIcon=emblem-downloads\nTerminal=false\nCategories=Utility;\n",
+                            encoding="utf-8",
+                        )
+                        reg[slug] = {
+                            "name": item["name"],
+                            "tag": asset["tag"],
+                            "asset": asset["name"],
+                            "kind": "appimage",
+                            "exec": str(dest),
+                            "desktop": str(desk),
+                        }
+                        save_github_registry(reg)
+                        GLib.idle_add(self._append_log, f"AppImage terpasang di {dest}\n")
+                        GLib.idle_add(self._on_op_done, f"Pasang {item['name']} ({asset['tag']})", 0)
+                except Exception as exc:
+                    GLib.idle_add(self._append_log, f"Galat GitHub: {exc}\n")
+                    GLib.idle_add(self._on_op_done, f"Pasang {slug}", 1)
+
+            threading.Thread(target=worker, daemon=True).start()
 
         def _on_uninstall(self, item: dict[str, str]):
             dlg = Gtk.MessageDialog(
@@ -878,6 +1101,25 @@ def run_gui() -> int:
                 if target.is_dir():
                     shutil.rmtree(target)
                 self._status.set_text(f"Prefix Wine dihapus: {target.name}")
+                self._render_items()
+                return
+
+            if item["source"] == "github":
+                reg = load_github_registry()
+                entry = reg.pop(item["package"], {})
+                save_github_registry(reg)
+                if entry.get("kind") == "appimage":
+                    app_dir = GITHUB_APP_DIR / item["package"].replace("/", "__")
+                    if app_dir.is_dir():
+                        shutil.rmtree(app_dir)
+                    if entry.get("desktop"):
+                        pathlib.Path(entry["desktop"]).unlink(missing_ok=True)
+                    self._status.set_text(f"Aplikasi GitHub dihapus: {item['name']}")
+                    self._render_items()
+                    return
+                if entry.get("kind") == "deb" and entry.get("deb_pkg"):
+                    self._run_stream(["pkexec", "apt-get", "remove", "-y", entry["deb_pkg"]], f"Menghapus {item['name']}")
+                    return
                 self._render_items()
                 return
 
