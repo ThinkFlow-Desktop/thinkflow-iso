@@ -1,0 +1,19 @@
+{
+  "font_family": "JetBrains Mono",
+  "clock_size_pt": 36,
+  "body_size_pt": 9,
+  "agenda_header_size_pt": 8,
+  "line_spacing_px": 18,
+  "edge_margin_x_px": 28,
+  "left_gap_y_px": 42,
+  "media_gap_y_px": 36,
+  "agenda_gap_y_px": 64,
+  "media_max_chars": 60,
+  "colors": {
+    "text": "#F2F2F2",
+    "label": "#9A9A9E",
+    "accent": "#E2231A",
+    "weekend": "#8A8A8E",
+    "warn": "#FF554A"
+  }
+}

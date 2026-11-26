@@ -1,0 +1,471 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Install or safely remove the user-scoped FlowMint desktop look."""
+
+import ast
+import hashlib
+import json
+import os
+import pathlib
+import shutil
+import signal
+import subprocess
+import sys
+import time
+import uuid
+
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+HOME = pathlib.Path.home()
+CONFIG_HOME = pathlib.Path(os.environ.get("XDG_CONFIG_HOME", HOME / ".config"))
+DATA_HOME = pathlib.Path(os.environ.get("XDG_DATA_HOME", HOME / ".local/share"))
+CONFIG_DIR = CONFIG_HOME / "flowmint" / "desktop"
+BIN_DIR = HOME / ".local/bin"
+STATE_FILE = CONFIG_HOME / "flowmint" / "desktop-install.json"
+BLUR_UUID = "BlurCinnamon@klangman"
+WORKSPACE_UUID = "workspace-switcher@cinnamon.org"
+WORKSPACE_ID = "22"
+OLD_CONKY_CONFIGS = (
+    HOME / ".config/conky/conky-clock.conf",
+    HOME / ".config/conky/conky-sys.conf",
+)
+
+
+def _run(command: list[str], *, capture: bool = False) -> str:
+    result = subprocess.run(
+        command, check=True, capture_output=capture, text=capture
+    )
+    return result.stdout.strip() if capture else ""
+
+
+def _gget(schema: str, key: str) -> str:
+    return _run(["gsettings", "get", schema, key], capture=True)
+
+
+def _gset(schema: str, key: str, value: str) -> None:
+    _run(["gsettings", "set", schema, key, value])
+
+
+def _quote(value: str) -> str:
+    return "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
+
+
+def _list_value(raw: str) -> list:
+    try:
+        value = ast.literal_eval(raw.removeprefix("@as "))
+    except (SyntaxError, ValueError) as error:
+        raise RuntimeError(f"Nilai GSettings bukan daftar yang valid: {raw}") from error
+    if not isinstance(value, list):
+        raise RuntimeError(f"Nilai GSettings bukan daftar: {raw}")
+    return value
+
+
+def _save(state: dict) -> None:
+    STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    temporary = STATE_FILE.with_suffix(".tmp")
+    temporary.write_text(json.dumps(state, indent=2), encoding="utf-8")
+    temporary.replace(STATE_FILE)
+
+
+def _load_state() -> dict:
+    try:
+        state = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise RuntimeError(f"Status instalasi tidak dapat dibaca: {STATE_FILE}") from error
+    if not isinstance(state, dict) or not isinstance(state.get("files"), dict):
+        raise RuntimeError(f"Format status instalasi tidak valid: {STATE_FILE}")
+    return state
+
+
+def _backup_file(state: dict, target: pathlib.Path) -> dict:
+    key = str(target)
+    if key in state["files"]:
+        return state["files"][key]
+    existed = target.exists() or target.is_symlink()
+    backup_path = pathlib.Path(state["backup_dir"]) / "files" / hashlib.sha256(
+        key.encode()
+    ).hexdigest()
+    if existed:
+        backup_path.parent.mkdir(parents=True, exist_ok=True)
+        if target.is_symlink():
+            backup_path.write_text(os.readlink(target), encoding="utf-8")
+            backup_kind = "symlink"
+        else:
+            shutil.copy2(target, backup_path)
+            backup_kind = "file"
+    else:
+        backup_kind = "absent"
+    record = {"backup": str(backup_path), "kind": backup_kind}
+    state["files"][key] = record
+    _save(state)
+    return record
+
+
+def _write_managed(state: dict, target: pathlib.Path, content: bytes) -> None:
+    record = _backup_file(state, target)
+    if (
+        target.exists()
+        and record.get("installed_sha256")
+        and _file_hash(target) != record["installed_sha256"]
+    ):
+        raise RuntimeError(f"File yang dikelola diubah pengguna; tidak ditimpa: {target}")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if target.is_symlink():
+        target.unlink()
+    target.write_bytes(content)
+    record["installed_sha256"] = hashlib.sha256(content).hexdigest()
+    _save(state)
+
+
+def _install_file(state: dict, source: pathlib.Path, target: pathlib.Path) -> None:
+    if not source.is_file():
+        raise RuntimeError(f"File sumber tidak ditemukan: {source}")
+    _write_managed(state, target, source.read_bytes())
+    shutil.copystat(source, target)
+    if target.parent == BIN_DIR:
+        target.chmod(0o755)
+
+
+def _file_hash(path: pathlib.Path) -> str | None:
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def _change_setting(state: dict, schema: str, key: str, desired: str) -> None:
+    setting = f"{schema}/{key}"
+    record = state["settings"].setdefault(setting, {"previous": _gget(schema, key)})
+    _gset(schema, key, desired)
+    record["applied"] = desired
+    _save(state)
+
+
+def _append_list_setting(
+    state: dict, schema: str, key: str, item: str, *, replace_prefix: str | None = None
+) -> None:
+    values = _list_value(_gget(schema, key))
+    if replace_prefix:
+        values = [value for value in values if not value.startswith(replace_prefix)]
+    if item not in values:
+        values.append(item)
+    _change_setting(state, schema, key, repr(values))
+
+
+def _stop_legacy_conky(state: dict) -> None:
+    if "legacy_processes" in state:
+        return
+    wanted = {str(path): path for path in OLD_CONKY_CONFIGS}
+    running = []
+    for proc in pathlib.Path("/proc").iterdir():
+        if not proc.name.isdigit():
+            continue
+        try:
+            args = proc.joinpath("cmdline").read_bytes().decode().split("\0")
+        except (OSError, UnicodeDecodeError):
+            continue
+        args = [arg for arg in args if arg]
+        if not args or pathlib.Path(args[0]).name != "conky":
+            continue
+        if len(args) > 2 and "-c" in args:
+            config = args[args.index("-c") + 1]
+            if config in wanted:
+                running.append({"config": config, "pid": int(proc.name)})
+    state["legacy_processes"] = running
+    _save(state)
+    for entry in running:
+        try:
+            os.kill(int(entry["pid"]), signal.SIGTERM)
+        except ProcessLookupError:
+            continue
+    deadline = time.monotonic() + 2
+    while time.monotonic() < deadline:
+        if not any(pathlib.Path(f"/proc/{item['pid']}").exists() for item in running):
+            return
+        time.sleep(0.05)
+    if any(pathlib.Path(f"/proc/{item['pid']}").exists() for item in running):
+        raise RuntimeError("Conky lama belum berhenti; perubahan dibatalkan.")
+
+
+def _hidden_desktop_entry(content: bytes) -> bytes:
+    text = content.decode("utf-8")
+    lines = text.splitlines()
+    section = None
+    for index, line in enumerate(lines):
+        if line.startswith("[") and line.endswith("]"):
+            section = line
+        if section == "[Desktop Entry]" and line.startswith("Hidden="):
+            lines[index] = "Hidden=true"
+            break
+    else:
+        try:
+            index = lines.index("[Desktop Entry]") + 1
+        except ValueError as error:
+            raise RuntimeError("Entri autostart tidak memiliki [Desktop Entry].") from error
+        lines.insert(index, "Hidden=true")
+    return ("\n".join(lines) + "\n").encode("utf-8")
+
+
+def _workspace_settings() -> bytes:
+    schema_path = pathlib.Path("/usr/share/cinnamon/applets/workspace-switcher@cinnamon.org/settings-schema.json")
+    raw = schema_path.read_bytes()
+    data = json.loads(raw)
+    for key, properties in data.items():
+        if isinstance(properties, dict) and "type" in properties and "default" in properties:
+            properties["value"] = properties["default"]
+    data["display-type"]["value"] = "buttons"
+    data["__md5__"] = hashlib.md5(raw).hexdigest()
+    return (json.dumps(data, indent=4) + "\n").encode()
+
+
+def _configure_terminal(state: dict) -> None:
+    profile_id = state.setdefault("terminal_profile_id", str(uuid.uuid4()))
+    path = f"/org/gnome/terminal/legacy/profiles:/{profile_id}/"
+    schema = f"org.gnome.Terminal.Legacy.Profile:{path}"
+
+    profile_list = _list_value(_gget("org.gnome.Terminal.ProfilesList", "list"))
+    if profile_id not in profile_list:
+        profile_list.append(profile_id)
+    _change_setting(state, "org.gnome.Terminal.ProfilesList", "list", repr(profile_list))
+    _change_setting(
+        state,
+        "org.gnome.Terminal.ProfilesList",
+        "default",
+        _quote(profile_id),
+    )
+
+    values = {
+        "visible-name": _quote("FlowMint"),
+        "use-theme-colors": "false",
+        "use-system-font": "false",
+        "font": _quote("JetBrains Mono 12"),
+        "foreground-color": _quote("#F2F2F2"),
+        "background-color": _quote("#0B0B0C"),
+        "use-theme-transparency": "false",
+        "use-transparent-background": "true",
+        "background-transparency-percent": "8",
+        "cursor-colors-set": "true",
+        "cursor-background-color": _quote("#E2231A"),
+        "cursor-foreground-color": _quote("#0B0B0C"),
+        "highlight-colors-set": "true",
+        "highlight-background-color": _quote("#E2231A"),
+        "highlight-foreground-color": _quote("#FFFFFF"),
+    }
+    state.setdefault("terminal_profile_values", {})
+    for key, value in values.items():
+        _gset(schema, key, value)
+        state["terminal_profile_values"][key] = value
+        _save(state)
+
+
+def _install() -> None:
+    for command in ("dconf", "gsettings", "conky"):
+        if shutil.which(command) is None:
+            raise RuntimeError(f"Perintah wajib tidak ditemukan: {command}")
+    if not (HOME / ".local/share/cinnamon/extensions/BlurCinnamon@klangman").is_dir():
+        raise RuntimeError("Ekstensi Blur Cinnamon belum terpasang; installer tidak memasang paket.")
+
+    if STATE_FILE.exists():
+        state = _load_state()
+    else:
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        backup_dir = CONFIG_HOME / "flowmint" / "backups" / f"desktop-look-{stamp}"
+        backup_dir.mkdir(parents=True, exist_ok=False)
+        (backup_dir / "cinnamon.dconf").write_text(
+            _run(["dconf", "dump", "/org/cinnamon/"], capture=True), encoding="utf-8"
+        )
+        (backup_dir / "terminal-legacy.dconf").write_text(
+            _run(["dconf", "dump", "/org/gnome/terminal/legacy/"], capture=True),
+            encoding="utf-8",
+        )
+        state = {
+            "backup_dir": str(backup_dir),
+            "files": {},
+            "settings": {},
+        }
+        _save(state)
+
+    _stop_legacy_conky(state)
+    for name in ("left.conf", "agenda.conf", "media.conf", "stats.py", "agenda.py", "media.py"):
+        _install_file(state, ROOT / "desktop/conky" / name, CONFIG_DIR / name)
+    _install_file(state, ROOT / "desktop/flowmint-desktop", BIN_DIR / "flowmint-desktop")
+    _install_file(state, ROOT / "desktop/flowmint-eco", BIN_DIR / "flowmint-eco")
+    _install_file(state, ROOT / "scripts/flowmint-mode", BIN_DIR / "flowmint-mode")
+    _install_file(
+        state,
+        ROOT / "desktop/wallpapers/flowmint-dark.png",
+        CONFIG_HOME / "flowmint/assets/flowmint-dark.png",
+    )
+    _install_file(
+        state,
+        ROOT / "shell/theme-glass/FlowMint-Dark/cinnamon/cinnamon.css",
+        HOME / ".themes/FlowMint-Dark/cinnamon/cinnamon.css",
+    )
+    for name in ("workspace-dot-active.svg", "workspace-dot-inactive.svg"):
+        _install_file(
+            state,
+            ROOT / "shell/theme-glass/FlowMint-Dark/cinnamon" / name,
+            HOME / ".themes/FlowMint-Dark/cinnamon" / name,
+        )
+    _write_managed(
+        state,
+        CONFIG_HOME / "cinnamon/spices/workspace-switcher@cinnamon.org/22.json",
+        _workspace_settings(),
+    )
+
+    for old_name in ("conky-clock.desktop", "conky-sys.desktop"):
+        old_path = CONFIG_HOME / "autostart" / old_name
+        if old_path.is_file():
+            _write_managed(state, old_path, _hidden_desktop_entry(old_path.read_bytes()))
+
+    autostart = (
+        "[Desktop Entry]\n"
+        "Type=Application\n"
+        "Name=FlowMint Desktop Widgets\n"
+        f"Exec={BIN_DIR / 'flowmint-desktop'} start\n"
+        "X-GNOME-Autostart-enabled=true\n"
+        "NoDisplay=true\n"
+    ).encode()
+    _write_managed(state, CONFIG_HOME / "autostart/flowmint-desktop.desktop", autostart)
+
+    _append_list_setting(
+        state,
+        "org.cinnamon",
+        "enabled-extensions",
+        BLUR_UUID,
+    )
+    _append_list_setting(
+        state,
+        "org.cinnamon",
+        "enabled-applets",
+        f"panel2:right:9:{WORKSPACE_UUID}:{WORKSPACE_ID}",
+    )
+    heights = _list_value(_gget("org.cinnamon", "panels-height"))
+    heights = [value if not value.startswith("1:") else "1:54" for value in heights]
+    if not any(value.startswith("1:") for value in heights):
+        heights.append("1:54")
+    _change_setting(state, "org.cinnamon", "panels-height", repr(heights))
+    _change_setting(state, "org.cinnamon", "desktop-effects", "true")
+    for schema, key, value in (
+        ("org.cinnamon.theme", "name", _quote("FlowMint-Dark")),
+        ("org.cinnamon.desktop.interface", "gtk-theme", _quote("Mint-Y-Dark-Red")),
+        ("org.cinnamon.desktop.interface", "icon-theme", _quote("FlowMint")),
+        ("org.cinnamon.desktop.wm.preferences", "theme", _quote("Mint-Y-Dark-Red")),
+        ("org.cinnamon.desktop.background", "picture-uri", _quote((CONFIG_HOME / "flowmint/assets/flowmint-dark.png").as_uri())),
+        ("org.x.apps.portal", "color-scheme", _quote("prefer-dark")),
+    ):
+        _change_setting(state, schema, key, value)
+    if "picture-uri-dark" in _run(
+        ["gsettings", "list-keys", "org.cinnamon.desktop.background"], capture=True
+    ).splitlines():
+        _change_setting(
+            state,
+            "org.cinnamon.desktop.background",
+            "picture-uri-dark",
+            _quote((CONFIG_HOME / "flowmint/assets/flowmint-dark.png").as_uri()),
+        )
+    if "picture-options" in _run(
+        ["gsettings", "list-keys", "org.cinnamon.desktop.background"], capture=True
+    ).splitlines():
+        _change_setting(
+            state, "org.cinnamon.desktop.background", "picture-options", _quote("zoom")
+        )
+
+    _configure_terminal(state)
+    _save(state)
+    theme_record = state["settings"]["org.cinnamon.theme/name"]
+    if _gget("org.cinnamon.theme", "name") == _quote("FlowMint-Dark") and theme_record[
+        "previous"
+    ] == _quote("FlowMint-Dark"):
+        _gset("org.cinnamon.theme", "name", _quote("Mint-Y-Dark-Red"))
+        time.sleep(0.3)
+        _gset("org.cinnamon.theme", "name", _quote("FlowMint-Dark"))
+    subprocess.run([str(BIN_DIR / "flowmint-desktop"), "start"], check=True)
+    print(f"FlowMint Desktop Look terpasang. Backup: {state['backup_dir']}")
+
+
+def _restore_settings(state: dict) -> None:
+    for setting, record in reversed(list(state["settings"].items())):
+        schema, key = setting.rsplit("/", 1)
+        current = _gget(schema, key)
+        if current == record.get("applied"):
+            _gset(schema, key, record["previous"])
+        elif schema == "org.gnome.Terminal.ProfilesList" and key == "list":
+            values = _list_value(current)
+            values = [value for value in values if value != state.get("terminal_profile_id")]
+            _gset(schema, key, repr(values))
+
+    profile_id = state.get("terminal_profile_id")
+    if profile_id:
+        schema = f"org.gnome.Terminal.Legacy.Profile:/org/gnome/terminal/legacy/profiles:/{profile_id}/"
+        unchanged = all(
+            _gget(schema, key) == value
+            for key, value in state.get("terminal_profile_values", {}).items()
+        )
+        if unchanged:
+            _run(
+                [
+                    "dconf",
+                    "reset",
+                    "-f",
+                    f"/org/gnome/terminal/legacy/profiles:/{profile_id}/",
+                ]
+            )
+
+
+def _restore_files(state: dict) -> None:
+    for target_text, record in state["files"].items():
+        target = pathlib.Path(target_text)
+        if _file_hash(target) != record.get("installed_sha256"):
+            continue
+        kind = record["kind"]
+        if kind == "absent":
+            target.unlink(missing_ok=True)
+        elif kind == "file":
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(record["backup"], target)
+        elif kind == "symlink":
+            target.unlink(missing_ok=True)
+            target.symlink_to(pathlib.Path(record["backup"]).read_text(encoding="utf-8"))
+
+
+def _restore_legacy_conky(state: dict) -> None:
+    executable = shutil.which("conky")
+    if not executable:
+        return
+    for entry in state.get("legacy_processes", []):
+        config = entry.get("config")
+        if not config and isinstance(entry.get("argv"), list) and "-c" in entry["argv"]:
+            config = entry["argv"][entry["argv"].index("-c") + 1]
+        if config not in {str(path) for path in OLD_CONKY_CONFIGS}:
+            continue
+        if not pathlib.Path(config).is_file():
+            continue
+        _run([executable, "-d", "-p", "3", "-c", config])
+
+
+def _uninstall() -> None:
+    state = _load_state()
+    subprocess.run([str(BIN_DIR / "flowmint-desktop"), "stop"], check=True)
+    _restore_settings(state)
+    _restore_files(state)
+    _restore_legacy_conky(state)
+    STATE_FILE.unlink()
+    print("FlowMint Desktop Look dihapus; setelan yang berubah setelah instalasi dipertahankan.")
+
+
+def main(argv: list[str] | None = None) -> int:
+    arguments = sys.argv[1:] if argv is None else argv
+    if arguments not in (["install"], ["uninstall"]):
+        print("Gunakan: flowmint-install {install|uninstall}", file=sys.stderr)
+        return 2
+    try:
+        _install() if arguments[0] == "install" else _uninstall()
+    except (OSError, RuntimeError, subprocess.CalledProcessError, KeyError) as error:
+        print(f"Gagal memasang FlowMint Desktop Look: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

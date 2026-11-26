@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1366" height="768" viewBox="0 0 1366 768">
+  <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+  <title>FlowMint dark desktop wallpaper</title>
+  <desc>Original dark abstract landscape with a red sun and soft edge vignette.</desc>
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#161618"/>
+      <stop offset="1" stop-color="#0B0B0C"/>
+    </linearGradient>
+    <radialGradient id="glow">
+      <stop stop-color="#E2231A" stop-opacity=".22"/>
+      <stop offset="1" stop-color="#E2231A" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="vignette">
+      <stop offset=".48" stop-color="#0B0B0C" stop-opacity="0"/>
+      <stop offset="1" stop-color="#0B0B0C" stop-opacity=".68"/>
+    </radialGradient>
+    <linearGradient id="ridge" x2="0" y2="1">
+      <stop stop-color="#202023"/>
+      <stop offset="1" stop-color="#101012"/>
+    </linearGradient>
+  </defs>
+  <rect width="1366" height="768" fill="url(#sky)"/>
+  <ellipse cx="842" cy="374" rx="480" ry="330" fill="url(#glow)"/>
+  <circle cx="842" cy="356" r="151" fill="#E2231A" opacity=".92"/>
+  <circle cx="842" cy="356" r="169" fill="none" stroke="#E2231A" stroke-opacity=".22" stroke-width="2"/>
+  <path d="M0 570 172 489l146 88 199-169 190 139 175-114 155 111 146-81 183 113v192H0Z" fill="url(#ridge)"/>
+  <path d="M0 651 225 568l182 114 196-99 181 93 178-136 189 111 215-97v214H0Z" fill="#0B0B0C" opacity=".92"/>
+  <rect width="1366" height="768" fill="url(#vignette)"/>
+</svg>

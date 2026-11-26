@@ -3,9 +3,12 @@
 """Basic verification tests for FlowMint Phase 1 (F1, F5) + F2 Start Menu."""
 
 import json
+import importlib.util
 import pathlib
 import subprocess
 import unittest
+from importlib.machinery import SourceFileLoader
+from unittest import mock
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -32,6 +35,16 @@ class TestPhase1(unittest.TestCase):
             css = (
                 REPO_ROOT / "shell" / "theme-glass" / variant / "cinnamon" / "cinnamon.css"
             ).read_text(encoding="utf-8")
+            self.assertNotIn(
+                "%",
+                css,
+                f"{variant} cinnamon.css must not use '%' lengths (unsupported by Cinnamon St)",
+            )
+            self.assertNotIn(
+                "background-position: center",
+                css,
+                f"{variant} cinnamon.css must use numeric '0px 0px' instead of 'center' for St",
+            )
             for token in (".panel-top", ".panel-bottom", ".popup-menu-boxpointer", "#notification"):
                 self.assertIn(token, css, f"{token} missing in {variant}")
 
@@ -72,6 +85,20 @@ class TestPhase1(unittest.TestCase):
                 check=True,
             )
             self.assertIn(expected, res.stdout)
+
+    def test_saver_mode_delegates_to_flowmint_eco_when_installed(self):
+        source = REPO_ROOT / "scripts" / "flowmint-mode"
+        loader = SourceFileLoader("flowmint_mode_test", str(source))
+        spec = importlib.util.spec_from_loader("flowmint_mode_test", loader)
+        self.assertIsNotNone(spec)
+        module = importlib.util.module_from_spec(spec)
+        self.assertIsNotNone(spec.loader)
+        spec.loader.exec_module(module)
+        with mock.patch.object(module, "ECO_BIN", source), mock.patch.object(
+            module.subprocess, "run"
+        ) as run:
+            module.set_saver_mode(True)
+        run.assert_called_once_with([str(source), "on"], check=True)
 
     def test_layout_and_lockscreen_dry_run(self):
         layout = subprocess.run(

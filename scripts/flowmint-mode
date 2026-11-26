@@ -9,6 +9,7 @@ import subprocess
 import sys
 
 BLUR_UUID = "BlurCinnamon@klangman"
+ECO_BIN = pathlib.Path.home() / ".local/bin/flowmint-eco"
 
 
 def pick_icon_theme(preferred: str, fallback: str) -> str:
@@ -89,6 +90,12 @@ def current_theme_mode() -> str:
 
 
 def set_saver_mode(enabled: bool, dry_run: bool = False) -> None:
+    if not dry_run and ECO_BIN.is_file():
+        subprocess.run(
+            [str(ECO_BIN), "on" if enabled else "off"],
+            check=True,
+        )
+        return
     exts = parse_gsettings_list(gsettings_get("org.cinnamon", "enabled-extensions"))
     if enabled:
         exts = [e for e in exts if e != BLUR_UUID]

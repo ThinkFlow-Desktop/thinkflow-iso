@@ -1,0 +1,51 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+.flowmint-lyrics-capsule {
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
+    padding: 2px 4px;
+    max-width: 560px;
+    height: 26px;
+}
+
+.flowmint-lyrics-capsule-paused {
+    opacity: 165;
+}
+
+.flowmint-lyrics-note-icon {
+    color: #8A8A8E;
+    icon-size: 14px;
+}
+
+.flowmint-lyrics-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 4px;
+    background-color: #5C120E;
+    margin-left: 7px;
+    margin-right: 0;
+}
+
+.flowmint-lyrics-dot-beat {
+    background-color: #FF2A1F;
+    box-shadow: 0 0 8px rgba(226, 35, 26, 0.95);
+}
+
+.flowmint-lyrics-dot-left {
+    margin-left: 0;
+    margin-right: 7px;
+}
+
+.flowmint-lyrics-text {
+    color: #F2F2F2;
+    font-family: "JetBrains Mono", monospace;
+    font-size: 9pt;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.90);
+}
+
+.flowmint-lyrics-note {
+    color: #8A8A8E;
+    font-family: "JetBrains Mono", monospace;
+    font-size: 9pt;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
+}

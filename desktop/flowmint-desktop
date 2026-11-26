@@ -1,0 +1,153 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Start and stop the managed FlowMint Conky widgets."""
+
+import json
+import os
+import pathlib
+import shutil
+import signal
+import subprocess
+import sys
+import time
+
+
+CONFIG_HOME = pathlib.Path(os.environ.get("XDG_CONFIG_HOME", pathlib.Path.home() / ".config"))
+STATE_HOME = pathlib.Path(os.environ.get("XDG_STATE_HOME", pathlib.Path.home() / ".local/state"))
+CONFIG_DIR = CONFIG_HOME / "flowmint" / "desktop"
+PID_FILE = STATE_HOME / "flowmint" / "desktop-pids.json"
+CONFIGS = ("left.conf", "agenda.conf", "media.conf")
+
+
+def _read_pids() -> list[dict[str, object]]:
+    try:
+        value = json.loads(PID_FILE.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return []
+    except json.JSONDecodeError as error:
+        raise RuntimeError(f"PID state rusak: {PID_FILE}") from error
+    if not isinstance(value, list) or not all(
+        isinstance(item, dict)
+        and isinstance(item.get("pid"), int)
+        and isinstance(item.get("config"), str)
+        for item in value
+    ):
+        raise RuntimeError(f"Format PID state tidak valid: {PID_FILE}")
+    return value
+
+
+def _owns_process(pid: int, config: pathlib.Path) -> bool:
+    try:
+        args = pathlib.Path(f"/proc/{pid}/cmdline").read_bytes().decode().split("\0")
+    except (FileNotFoundError, ProcessLookupError, PermissionError):
+        return False
+    return bool(args and pathlib.Path(args[0]).name == "conky" and str(config) in args)
+
+
+def _save_pids(processes: list[dict[str, object]]) -> None:
+    PID_FILE.parent.mkdir(parents=True, exist_ok=True)
+    temporary = PID_FILE.with_suffix(".tmp")
+    temporary.write_text(json.dumps(processes), encoding="utf-8")
+    temporary.replace(PID_FILE)
+
+
+def stop() -> int:
+    entries = _read_pids()
+    errors = []
+    for entry in entries:
+        pid = int(entry["pid"])
+        config = pathlib.Path(str(entry["config"]))
+        if not _owns_process(pid, config):
+            continue
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            continue
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline and _owns_process(pid, config):
+            time.sleep(0.05)
+        if _owns_process(pid, config):
+            errors.append(f"Conky PID {pid} tidak berhenti setelah SIGTERM.")
+    if errors:
+        print("\n".join(errors), file=sys.stderr)
+        return 1
+    PID_FILE.unlink(missing_ok=True)
+    print("Widget Conky FlowMint dihentikan.")
+    return 0
+
+
+def start() -> int:
+    executable = shutil.which("conky")
+    if not executable:
+        print("Conky belum terpasang.", file=sys.stderr)
+        return 1
+    configs = [CONFIG_DIR / name for name in CONFIGS]
+    missing = [path for path in configs if not path.is_file()]
+    if missing:
+        print(f"Konfigurasi Conky tidak ditemukan: {missing[0]}", file=sys.stderr)
+        return 1
+
+    entries = _read_pids()
+    if len(entries) == len(configs) and all(
+        _owns_process(int(entry["pid"]), pathlib.Path(str(entry["config"])))
+        for entry in entries
+    ):
+        print("Widget Conky FlowMint sudah berjalan.")
+        return 0
+    if entries and stop() != 0:
+        return 1
+
+    log_path = pathlib.Path(os.environ.get("XDG_CACHE_HOME", pathlib.Path.home() / ".cache"))
+    log_path = log_path / "flowmint" / "desktop.log"
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    started: list[dict[str, object]] = []
+    try:
+        with log_path.open("ab") as log:
+            for config in configs:
+                process = subprocess.Popen(
+                    [executable, "-c", str(config)],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=log,
+                    start_new_session=True,
+                )
+                started.append({"pid": process.pid, "config": str(config)})
+            time.sleep(0.25)
+            for entry in started:
+                if not _owns_process(int(entry["pid"]), pathlib.Path(str(entry["config"]))):
+                    raise RuntimeError(f"Conky gagal memulai; periksa {log_path}")
+    except (OSError, RuntimeError) as error:
+        for entry in started:
+            pid = int(entry["pid"])
+            config = pathlib.Path(str(entry["config"]))
+            if _owns_process(pid, config):
+                os.kill(pid, signal.SIGTERM)
+        print(str(error), file=sys.stderr)
+        return 1
+
+    _save_pids(started)
+    print("Widget Conky FlowMint dimulai.")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    arguments = sys.argv[1:] if argv is None else argv
+    if arguments == ["start"]:
+        return start()
+    if arguments == ["stop"]:
+        return stop()
+    if arguments == ["status"]:
+        entries = _read_pids()
+        active = [
+            entry
+            for entry in entries
+            if _owns_process(int(entry["pid"]), pathlib.Path(str(entry["config"])))
+        ]
+        print(f"running={len(active)}/{len(CONFIGS)}")
+        return 0 if len(active) == len(CONFIGS) else 1
+    print("Gunakan: flowmint-desktop {start|stop|status}", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

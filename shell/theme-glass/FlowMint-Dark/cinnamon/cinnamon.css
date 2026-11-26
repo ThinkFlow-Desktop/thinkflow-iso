@@ -8,28 +8,28 @@ stage {
     color: #f2f2f5;
 }
 
-/* Top bar — translucent carbon glass, pairs with Blur Cinnamon Dual Kawase */
+/* Top bar — keep the wallpaper visible through the panel. */
 .panel-top {
-    background-color: rgba(14, 14, 18, 0.56);
-    border-bottom: 1px solid rgba(255, 255, 255, 0.12);
-    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
-    color: #f4f4f7;
+    background-color: rgba(11, 11, 12, 0.12);
+    border: none;
+    box-shadow: none;
+    color: #F2F2F2;
     padding: 0 6px;
 }
 
-/* Bottom dock — sleek frosted glass bar */
+/* The window-list actor forms the dock capsule, not a second full-width panel. */
 .panel-bottom {
-    background-color: rgba(14, 14, 20, 0.46);
-    border-top: 1px solid rgba(255, 255, 255, 0.14);
-    box-shadow: 0 -2px 14px rgba(0, 0, 0, 0.32);
-    color: #f4f4f7;
-    padding: 0 8px;
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
+    color: #F2F2F2;
+    padding: 0;
 }
 
 .panel-left,
 .panel-right {
-    background-color: rgba(14, 14, 18, 0.58);
-    border-color: rgba(255, 255, 255, 0.12);
+    background-color: rgba(11, 11, 12, 0.12);
+    border-color: rgba(42, 42, 45, 0.7);
 }
 
 /* Applets & hover states */
@@ -83,6 +83,56 @@ stage {
     background-color: rgba(255, 255, 255, 0.29);
 }
 
+.grouped-window-list-box {
+    background-color: rgba(22, 22, 24, 0.78);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 15px;
+    padding: 2px 8px;
+    margin-bottom: 3px;
+    spacing: 4px;
+}
+
+.grouped-window-list-item-box {
+    min-width: 24px;
+    min-height: 22px;
+    border-radius: 10px;
+    padding: 1px 4px;
+    margin: 0;
+}
+
+.workspace-button {
+    background-color: transparent;
+    background-image: url("workspace-dot-inactive.svg");
+    background-position: 0px 0px;
+    background-repeat: no-repeat;
+    border: none;
+    border-radius: 4px;
+    color: transparent;
+    font-size: 0;
+    margin: 0 3px;
+    padding: 0;
+    width: 8px;
+}
+
+.workspace-button StLabel {
+    font-size: 0;
+}
+
+.workspace-button:outlined {
+    background-image: url("workspace-dot-active.svg");
+}
+
+.flowmint-notification-badge {
+    background-color: #E2231A;
+    border: 1px solid #0B0B0C;
+    border-radius: 999px;
+    color: #FFFFFF;
+    font-size: 8pt;
+    font-weight: bold;
+    min-height: 14px;
+    min-width: 14px;
+}
+
 .grouped-window-list-thumbnail-menu {
     background-color: rgba(20, 20, 26, 0.94);
     border: 1px solid rgba(255, 255, 255, 0.14);
@@ -127,7 +177,7 @@ stage {
 }
 
 .popup-menu-item:active {
-    background-color: rgba(230, 0, 18, 0.85);
+    background-color: rgba(226, 35, 26, 0.85);
     color: #ffffff;
 }
 
@@ -154,8 +204,8 @@ stage {
 }
 
 .menu-favorites-button:hover {
-    background-color: rgba(230, 0, 18, 0.28);
-    box-shadow: inset 2px 0 0 0 #e60012;
+    background-color: rgba(226, 35, 26, 0.28);
+    box-shadow: inset 2px 0 0 0 #E2231A;
 }
 
 .menu-search-box:ltr,
@@ -170,15 +220,15 @@ stage {
     background-color: rgba(255, 255, 255, 0.07);
     border: 1px solid rgba(255, 255, 255, 0.14);
     color: #ffffff;
-    caret-color: #e60012;
-    selection-background-color: #e60012;
+    caret-color: #E2231A;
+    selection-background-color: #E2231A;
 }
 
 #menu-search-entry:focus,
 #menu-search-entry:hover {
     background-color: rgba(255, 255, 255, 0.11);
-    border: 1px solid rgba(230, 0, 18, 0.85);
-    box-shadow: 0 0 0 2px rgba(230, 0, 18, 0.22);
+    border: 1px solid rgba(226, 35, 26, 0.85);
+    box-shadow: 0 0 0 2px rgba(226, 35, 26, 0.22);
 }
 
 .menu-categories-box {
@@ -203,8 +253,8 @@ stage {
 
 .menu-category-button-selected,
 .menu-application-button-selected {
-    background-color: rgba(230, 0, 18, 0.26);
-    border-left: 3px solid #e60012;
+    background-color: rgba(226, 35, 26, 0.26);
+    border-left: 3px solid #E2231A;
     color: #ffffff;
 }
 
@@ -229,7 +279,7 @@ stage {
 #notification {
     background-color: rgba(18, 18, 24, 0.84);
     border: 1px solid rgba(255, 255, 255, 0.14);
-    border-left: 3px solid #e60012;
+    border-left: 3px solid #E2231A;
     border-radius: 12px;
     color: #f4f4f7;
     box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
