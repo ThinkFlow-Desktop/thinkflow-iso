@@ -530,6 +530,27 @@ def _info_to_entry(gfile: Gio.File, info: Gio.FileInfo, tags: dict[str, str]) ->
     }
 
 
+def compute_bulk_rename_names(
+    names: list[str],
+    *,
+    find_txt: str = "",
+    replace_txt: str = "",
+    prefix: str = "",
+    suffix: str = "",
+    numbering: bool = False,
+    start_num: int = 1,
+) -> list[str]:
+    """Compute renamed filenames preserving extensions when adding suffix or numbering."""
+    out: list[str] = []
+    for idx, orig in enumerate(names, start=start_num):
+        updated = orig.replace(find_txt, replace_txt) if find_txt else orig
+        p = pathlib.Path(updated)
+        stem, ext = (p.stem, p.suffix) if p.suffix else (updated, "")
+        num_part = f"_{idx:02d}" if numbering else ""
+        out.append(f"{prefix}{stem}{suffix}{num_part}{ext}")
+    return out
+
+
 def _xdg_thumbnail_path(uri: str) -> pathlib.Path | None:
     digest = hashlib.md5(uri.encode("utf-8")).hexdigest() + ".png"
     for d in THUMB_DIRS:
@@ -554,6 +575,13 @@ def generate_xdg_thumbnail(entry: dict[str, Any]) -> pathlib.Path | None:
     norm_dir.mkdir(parents=True, exist_ok=True)
     out = norm_dir / (hashlib.md5(uri.encode("utf-8")).hexdigest() + ".png")
 
+    if mime.startswith("image/") and mime != "image/svg+xml":
+        try:
+            pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, 256, 256, True)
+            pb.savev(str(out), "png", [], [])
+            return out if out.is_file() else None
+        except GLib.Error:
+            return None
     if mime.startswith("video/") and shutil.which("ffmpegthumbnailer"):
         res = subprocess.run(
             ["ffmpegthumbnailer", "-i", path, "-o", str(out), "-s", "128", "-q", "8"],
@@ -745,11 +773,6 @@ def _pixbuf_for_entry(entry: dict[str, Any], size: int) -> GdkPixbuf.Pixbuf | No
         if thumb:
             try:
                 return GdkPixbuf.Pixbuf.new_from_file_at_scale(str(thumb), size, size, True)
-            except GLib.Error:
-                pass
-        if path and mime.startswith("image/") and os.path.isfile(path) and os.path.getsize(path) < 12 * 1024 * 1024:
-            try:
-                return GdkPixbuf.Pixbuf.new_from_file_at_scale(path, size, size, True)
             except GLib.Error:
                 pass
 
@@ -954,7 +977,7 @@ class FilePane(Gtk.Box):
         self.set_path_edit_mode(False)
         if not raw:
             return
-        if raw.startswith(("file://", "trash://", "network://", "smb://", "sftp://", "ftp://", "dav://", TAG_PREFIX)) or raw == HOME_URI:
+        if raw.startswith(("file://", "trash://", "network://", "smb://", "sftp://", "ftp://", "dav://", "admin://", TAG_PREFIX)) or raw == HOME_URI:
             self.navigate(raw)
             return
         p = os.path.expanduser(raw)
@@ -1311,7 +1334,9 @@ class FilePane(Gtk.Box):
         gen = self._thumb_gen
         targets = [
             e for e in self.entries
-            if not e.get("is_dir") and e.get("path") and (e["mime"].startswith("video/") or e["mime"] == "application/pdf")
+            if not e.get("is_dir")
+            and e.get("path")
+            and (e["mime"].startswith(("image/", "video/")) or e["mime"] == "application/pdf")
         ]
         if not targets:
             return
@@ -1495,6 +1520,13 @@ class FlowMintFilesWindow(Gtk.Window):
 
         self.clipboard_uris: list[str] = []
         self.clipboard_cut = False
+        self._clip_holder = Gtk.Invisible()
+        self._clip_holder.realize()
+        Gtk.selection_add_target(self._clip_holder, Gdk.SELECTION_CLIPBOARD, Gdk.Atom.intern("x-special/gnome-copied-files", False), 1)
+        Gtk.selection_add_target(self._clip_holder, Gdk.SELECTION_CLIPBOARD, Gdk.Atom.intern("text/uri-list", False), 2)
+        Gtk.selection_add_target(self._clip_holder, Gdk.SELECTION_CLIPBOARD, Gdk.Atom.intern("UTF8_STRING", False), 3)
+        self._clip_holder.connect("selection-get", self._on_clip_selection_get)
+        self._clip_holder.connect("selection-clear-event", self._on_clip_cleared)
         self.undo_stack: list[dict[str, Any]] = []
         self.tabs: list[dict[str, Any]] = []
         self.active_pane: FilePane | None = None
@@ -1655,6 +1687,7 @@ class FlowMintFilesWindow(Gtk.Window):
         item(m_file, "Folder Baru (Ctrl+Shift+N)", lambda: self.active_pane and self._create_folder(self.active_pane))
         item(m_file, "Berkas Kosong Baru", lambda: self.active_pane and self._create_empty_file(self.active_pane))
         item(m_file, "Buka di Terminal", lambda: self.active_pane and self._open_terminal(Gio.File.new_for_uri(self.active_pane.location).get_path()))
+        item(m_file, "Buka sebagai Administrator", lambda: self.active_pane and self._open_as_admin(self.active_pane, Gio.File.new_for_uri(self.active_pane.location).get_path()))
         m_file.append(Gtk.SeparatorMenuItem())
         item(m_file, "Tutup Tab (Ctrl+W)", lambda: self.current_tab() and self.close_tab(self.current_tab()))  # type: ignore[arg-type]
         item(m_file, "Keluar (Ctrl+Q)", lambda: self.close())
@@ -1667,7 +1700,7 @@ class FlowMintFilesWindow(Gtk.Window):
         item(m_edit, "Tempel (Ctrl+V)", lambda: self.active_pane and self._paste_into(self.active_pane))
         item(m_edit, "Pilih Semua (Ctrl+A)", lambda: self.active_pane and self.active_pane.select_all())
         m_edit.append(Gtk.SeparatorMenuItem())
-        item(m_edit, "Ubah Nama (F2)", lambda: self.active_pane and len(self.active_pane.selected_entries()) == 1 and self._rename_entry(self.active_pane, self.active_pane.selected_entries()[0]))
+        item(m_edit, "Ubah Nama (F2)", lambda: self.active_pane and (self._rename_entry(self.active_pane, self.active_pane.selected_entries()[0]) if len(self.active_pane.selected_entries()) == 1 else (self._bulk_rename_dialog(self.active_pane, self.active_pane.selected_entries()) if len(self.active_pane.selected_entries()) > 1 else None)))
         item(m_edit, "Buang ke Sampah (Del)", lambda: self.active_pane and self._trash_entries(self.active_pane, self.active_pane.selected_entries()))
         item(m_edit, "Hapus Permanen (Shift+Del)", lambda: self.active_pane and self._delete_permanently(self.active_pane, self.active_pane.selected_entries()))
         m_edit.append(Gtk.SeparatorMenuItem())
@@ -1802,6 +1835,16 @@ class FlowMintFilesWindow(Gtk.Window):
             inner.pack_start(lbl, True, True, 0)
             b.add(inner)
             b.connect("clicked", lambda _w, u=uri: self.active_pane and self.active_pane.navigate(u))
+            if uri == "trash:///" or uri.startswith(("file://", "sftp://", "smb://")):
+                b.drag_dest_set(
+                    Gtk.DestDefaults.ALL,
+                    [Gtk.TargetEntry.new("text/uri-list", 0, 0)],
+                    Gdk.DragAction.COPY | Gdk.DragAction.MOVE,
+                )
+                b.connect(
+                    "drag-data-received",
+                    lambda _w, ctx, _x, _y, data, _info, tm, u=uri: self._on_sidebar_drop(ctx, data, tm, u),
+                )
             row_box.pack_start(b, True, True, 0)
             self.sidebar_rows[uri] = row_box
             self.sidebar_box.pack_start(row_box, False, False, 0)
@@ -2353,6 +2396,8 @@ class FlowMintFilesWindow(Gtk.Window):
             sel = pane.selected_entries()
             if len(sel) == 1:
                 self._rename_entry(pane, sel[0])
+            elif len(sel) > 1:
+                self._bulk_rename_dialog(pane, sel)
             return True
         if shift and kv == Gdk.KEY_Delete and pane and not typing:
             sel = pane.selected_entries()
@@ -2378,11 +2423,47 @@ class FlowMintFilesWindow(Gtk.Window):
             return True
         return False
 
+    def _on_clip_selection_get(self, _w: Gtk.Widget, sel: Gtk.SelectionData, info: int, _time: int) -> None:
+        if not self.clipboard_uris:
+            return
+        if info == 1:
+            mode = "cut" if self.clipboard_cut else "copy"
+            payload = (mode + "\n" + "\n".join(self.clipboard_uris)).encode("utf-8")
+            sel.set(Gdk.Atom.intern("x-special/gnome-copied-files", False), 8, payload)
+        elif info == 2:
+            sel.set_uris(self.clipboard_uris)
+        elif info == 3:
+            paths = [Gio.File.new_for_uri(u).get_path() or u for u in self.clipboard_uris]
+            sel.set_text("\n".join(paths), -1)
+
+    def _on_clip_cleared(self, *_args: Any) -> bool:
+        self.clipboard_uris = []
+        self.clipboard_cut = False
+        return False
+
+    def _read_system_clipboard(self) -> tuple[list[str], bool]:
+        if self.clipboard_uris:
+            return list(self.clipboard_uris), self.clipboard_cut
+        cb = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+        atom = Gdk.Atom.intern("x-special/gnome-copied-files", False)
+        if cb.wait_is_target_available(atom):
+            data = cb.wait_for_contents(atom)
+            if data:
+                lines = [ln.strip() for ln in data.get_data().decode("utf-8", errors="replace").splitlines() if ln.strip()]
+                if len(lines) >= 2 and lines[0] in ("copy", "cut"):
+                    return lines[1:], lines[0] == "cut"
+        if cb.wait_is_uris_available():
+            uris = [u for u in (cb.wait_for_uris() or []) if u]
+            if uris:
+                return uris, False
+        return [], False
+
     def _copy_entries(self, entries: list[dict[str, Any]], cut: bool) -> None:
         if not entries:
             return
         self.clipboard_uris = [e["uri"] for e in entries]
         self.clipboard_cut = cut
+        Gtk.selection_owner_set(self._clip_holder, Gdk.SELECTION_CLIPBOARD, Gdk.CURRENT_TIME)
 
     def _start_progress(self, label: str, cancel_evt: threading.Event | None = None) -> None:
         self._op_cancel = cancel_evt
@@ -2441,7 +2522,7 @@ class FlowMintFilesWindow(Gtk.Window):
         return result["action"], result["all"]
 
     def run_async_transfer(self, uris: list[str], dest_uri: str, move: bool = False) -> None:
-        if not uris or not dest_uri.startswith(("file://", "sftp://", "smb://")):
+        if not uris or not dest_uri.startswith(("file://", "sftp://", "smb://", "admin://")):
             return
         cancel_evt = threading.Event()
         verb = "Memindahkan" if move else "Menyalin"
@@ -2514,13 +2595,13 @@ class FlowMintFilesWindow(Gtk.Window):
         threading.Thread(target=worker, daemon=True).start()
 
     def _paste_into(self, pane: FilePane) -> None:
-        if not self.clipboard_uris or not pane.location.startswith(("file://", "sftp://", "smb://")):
+        uris, cut = self._read_system_clipboard()
+        if not uris or not pane.location.startswith(("file://", "sftp://", "smb://", "admin://")):
             return
-        uris = list(self.clipboard_uris)
-        cut = self.clipboard_cut
         if cut:
             self.clipboard_uris = []
             self.clipboard_cut = False
+            Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).clear()
         self.run_async_transfer(uris, pane.location, move=cut)
 
     def _create_folder(self, pane: FilePane) -> None:
@@ -2543,6 +2624,101 @@ class FlowMintFilesWindow(Gtk.Window):
             pane.refresh()
         except GLib.Error as err:
             self.show_error(f"Gagal membuat berkas: {err.message}")
+
+    def _on_sidebar_drop(
+        self, context: Gdk.DragContext, selection_data: Gtk.SelectionData, time: int, dest_uri: str
+    ) -> None:
+        uris = [u for u in (selection_data.get_uris() or []) if u]
+        if not uris:
+            Gtk.drag_finish(context, False, False, time)
+            return
+        if dest_uri == "trash:///":
+            for u in uris:
+                try:
+                    Gio.File.new_for_uri(u).trash(None)
+                except GLib.Error as err:
+                    self.show_error(f"Gagal memindahkan ke Sampah: {err.message}")
+            self.refresh_all_panes()
+            Gtk.drag_finish(context, True, True, time)
+            return
+        move = context.get_selected_action() == Gdk.DragAction.MOVE
+        self.run_async_transfer(uris, dest_uri, move=move)
+        Gtk.drag_finish(context, True, move, time)
+
+    def _bulk_rename_dialog(self, pane: FilePane, entries: list[dict[str, Any]]) -> None:
+        dlg = Gtk.Dialog(title=f"Ubah Nama Massal ({len(entries)} item)", transient_for=self, flags=0)
+        dlg.add_button("Batal", Gtk.ResponseType.CANCEL)
+        dlg.add_button("Terapkan", Gtk.ResponseType.OK)
+        dlg.set_default_size(460, 360)
+
+        box = dlg.get_content_area()
+        box.set_spacing(8)
+        box.set_border_width(12)
+
+        grid = Gtk.Grid(column_spacing=8, row_spacing=6)
+        e_find = Gtk.Entry()
+        e_rep = Gtk.Entry()
+        e_pre = Gtk.Entry()
+        e_suf = Gtk.Entry()
+        chk_num = Gtk.CheckButton(label="Tambahkan nomor urut (_01, _02, ...)")
+
+        for row_i, (lbl_t, wid) in enumerate((
+            ("Cari teks:", e_find),
+            ("Ganti dengan:", e_rep),
+            ("Awalan:", e_pre),
+            ("Akhiran:", e_suf),
+        )):
+            grid.attach(Gtk.Label(label=lbl_t, xalign=0), 0, row_i, 1, 1)
+            wid.set_hexpand(True)
+            grid.attach(wid, 1, row_i, 1, 1)
+        box.pack_start(grid, False, False, 0)
+        box.pack_start(chk_num, False, False, 0)
+
+        prev_lbl = Gtk.Label(xalign=0, yalign=0)
+        sw = Gtk.ScrolledWindow()
+        sw.set_min_content_height(150)
+        sw.add(prev_lbl)
+        box.pack_start(sw, True, True, 0)
+
+        orig_names = [e["raw_name"] for e in entries]
+
+        def refresh_prev(*_args: Any) -> None:
+            new_names = compute_bulk_rename_names(
+                orig_names,
+                find_txt=e_find.get_text(),
+                replace_txt=e_rep.get_text(),
+                prefix=e_pre.get_text(),
+                suffix=e_suf.get_text(),
+                numbering=chk_num.get_active(),
+            )
+            lines = [f"{o}  →  {n}" for o, n in list(zip(orig_names, new_names))[:30]]
+            prev_lbl.set_text("\n".join(lines))
+
+        for w in (e_find, e_rep, e_pre, e_suf):
+            w.connect("changed", refresh_prev)
+        chk_num.connect("toggled", refresh_prev)
+        refresh_prev()
+
+        dlg.show_all()
+        resp = dlg.run()
+        new_names = compute_bulk_rename_names(
+            orig_names,
+            find_txt=e_find.get_text(),
+            replace_txt=e_rep.get_text(),
+            prefix=e_pre.get_text(),
+            suffix=e_suf.get_text(),
+            numbering=chk_num.get_active(),
+        )
+        dlg.destroy()
+        if resp != Gtk.ResponseType.OK:
+            return
+        for ent, new_n in zip(entries, new_names):
+            if new_n and new_n != ent["raw_name"]:
+                try:
+                    Gio.File.new_for_uri(ent["uri"]).set_display_name(new_n, None)
+                except GLib.Error as err:
+                    self.show_error(f"Gagal mengubah '{ent['name']}': {err.message}")
+        pane.refresh()
 
     def _rename_entry(self, pane: FilePane, entry: dict[str, Any]) -> None:
         new_name = self._prompt_text("Ubah Nama", entry["name"])
@@ -2791,6 +2967,23 @@ class FlowMintFilesWindow(Gtk.Window):
                 subprocess.Popen([term], cwd=cwd, start_new_session=True)
                 return
 
+    def _open_as_admin(self, pane: FilePane, path_str: str | None) -> None:
+        target = path_str if path_str and os.path.isdir(path_str) else "/"
+        uri = f"admin://{target}"
+        gf = Gio.File.new_for_uri(uri)
+
+        def on_mounted(src: Gio.File, res: Gio.AsyncResult) -> None:
+            try:
+                src.mount_enclosing_volume_finish(res)
+                pane.navigate(uri)
+            except GLib.Error as err:
+                if err.code == Gio.IOErrorEnum.ALREADY_MOUNTED:
+                    pane.navigate(uri)
+                else:
+                    self.show_error(f"Gagal membuka sebagai Administrator: {err.message}")
+
+        gf.mount_enclosing_volume(Gio.MountMountFlags.NONE, Gtk.MountOperation.new(self), None, on_mounted)
+
     def show_context_menu(self, pane: FilePane, entries: list[dict[str, Any]], event: Gdk.EventButton) -> None:
         menu = Gtk.Menu()
 
@@ -2821,6 +3014,8 @@ class FlowMintFilesWindow(Gtk.Window):
             else:
                 add_item("Buka di Tab Baru", lambda: self.add_tab(ent["uri"]))
                 add_item("Buka di Terminal", lambda: self._open_terminal(ent["path"]))
+                if ent.get("path"):
+                    add_item("Buka sebagai Administrator", lambda: self._open_as_admin(pane, ent["path"]))
                 add_item("Sematkan / Lepas di Sidebar", lambda: (toggle_bookmark(ent["uri"], ent["name"]), self.rebuild_sidebar()))
             menu.append(Gtk.SeparatorMenuItem())
             add_item("Ubah Nama (F2)", lambda: self._rename_entry(pane, ent))
@@ -2830,6 +3025,8 @@ class FlowMintFilesWindow(Gtk.Window):
             add_item("Salin Path", lambda: Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(ent["path"] or ent["uri"], -1))
 
         if entries:
+            if len(entries) > 1:
+                add_item(f"Ubah Nama Massal ({len(entries)} item) (F2)", lambda: self._bulk_rename_dialog(pane, entries))
             add_item("Potong (Ctrl+X)", lambda: self._copy_entries(entries, cut=True))
             add_item("Salin (Ctrl+C)", lambda: self._copy_entries(entries, cut=False))
             cur_tab = self.current_tab()
@@ -2862,12 +3059,14 @@ class FlowMintFilesWindow(Gtk.Window):
             if pane.location not in (HOME_URI, "trash:///") and not pane.location.startswith(TAG_PREFIX):
                 add_item("Folder Baru (Ctrl+Shift+N)", lambda: self._create_folder(pane))
                 add_item("Berkas Kosong Baru", lambda: self._create_empty_file(pane))
-                if self.clipboard_uris:
+                if self._read_system_clipboard()[0]:
                     add_item("Tempel di Sini (Ctrl+V)", lambda: self._paste_into(pane))
                 menu.append(Gtk.SeparatorMenuItem())
                 add_item("Pilih Semua (Ctrl+A)", lambda: pane.select_all())
                 local_p = Gio.File.new_for_uri(pane.location).get_path()
                 add_item("Buka di Terminal", lambda: self._open_terminal(local_p))
+                if local_p:
+                    add_item("Buka sebagai Administrator", lambda: self._open_as_admin(pane, local_p))
             sort_mi = Gtk.MenuItem(label="Urutkan Berdasarkan")
             sort_sub = Gtk.Menu()
             for lbl_s, skey in (("Nama", "name"), ("Ukuran", "size"), ("Tipe", "mime"), ("Tanggal Diubah", "mtime")):

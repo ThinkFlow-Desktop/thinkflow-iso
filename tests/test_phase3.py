@@ -223,6 +223,17 @@ class TestPhase3(unittest.TestCase):
             self.assertEqual(fm.load_prefs(pref_file)["zoom_idx"], 4)
             self.assertEqual(fm.load_prefs(pref_file)["sort_by"], "size")
 
+            # 5. Bulk rename helper
+            renamed = fm.compute_bulk_rename_names(
+                ["foto a.jpg", "foto b.jpg"],
+                find_txt="foto ",
+                replace_txt="liburan_",
+                prefix="2026_",
+                suffix="_hd",
+                numbering=True,
+            )
+            self.assertEqual(renamed, ["2026_liburan_a_hd_01.jpg", "2026_liburan_b_hd_02.jpg"])
+
     def test_phase3_scripts_syntax(self):
         for name in ("install-phase3.sh", "rollback-phase3.sh"):
             sh = REPO_ROOT / "scripts" / name
