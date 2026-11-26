@@ -105,10 +105,16 @@ bash "${REPO_ROOT}/shell/layout/apply-layout.sh"
 "${HOME}/.local/bin/flowmint-mode" dark
 bash "${REPO_ROOT}/shell/lockscreen/apply-lockscreen.sh"
 
-# 8. Optional: apply original FlowMint wallpaper (keeps user's personal wallpaper by default)
+# 8. Install FlowMint wallpapers & optionally apply default wallpaper
+mkdir -p "${HOME}/.local/share/backgrounds/FlowMint"
+cp -f "${REPO_ROOT}/assets/wallpapers/"flowmint-*.jpg "${HOME}/.local/share/backgrounds/FlowMint/"
 if [[ "$APPLY_WALLPAPER" -eq 1 ]]; then
-    WALLPAPER_URI="file://${REPO_ROOT}/assets/wallpapers/flowmint-carbon-red.svg"
+    WALLPAPER_URI="file://${HOME}/.local/share/backgrounds/FlowMint/flowmint-default-1366x768.jpg"
     gsettings set org.cinnamon.desktop.background picture-uri "$WALLPAPER_URI"
+    gsettings set org.cinnamon.desktop.background picture-options zoom
+    if gsettings list-keys org.cinnamon.desktop.background | grep -qx "picture-uri-dark"; then
+        gsettings set org.cinnamon.desktop.background picture-uri-dark "$WALLPAPER_URI"
+    fi
 fi
 
 echo "FlowMint Fase 1 (+ Start Menu 3-kolom, Sudut Membulat GPU, Suara, Kursor & Ikon) berhasil dipasang."

@@ -12,6 +12,7 @@ ICONS: dict[str, str] = {
     "mediapod": '<path d="M10 26v-4a14 14 0 0 1 28 0v4"/><rect x="8" y="25" width="7" height="12" rx="3"/><rect x="33" y="25" width="7" height="12" rx="3"/>',
     "eshare": '<rect x="6" y="10" width="36" height="24" rx="4"/><path d="M16 40h16M24 34v6M18 22l6-6 6 6M24 16v12"/>',
     "phone": '<rect x="13" y="5" width="22" height="38" rx="4"/><line x1="21" y1="37" x2="27" y2="37"/>',
+    "claude": '<circle cx="24" cy="24" r="3" fill="#F2F2F2"/><path d="M24 7v9M24 32v9M7 24h9M32 24h9M12 12l6.4 6.4M29.6 29.6L36 36M36 12l-6.4 6.4M18.4 29.6L12 36"/>',
 }
 
 
