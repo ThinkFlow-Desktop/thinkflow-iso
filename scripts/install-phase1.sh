@@ -81,16 +81,27 @@ if not any("flowmint-menu@flowmint" in a for a in applets):
     subprocess.run(["gsettings", "set", "org.cinnamon", "enabled-applets", formatted], check=False)
 PY
 
-# 6. Install flowmint-mode, flowmint-eco, flowmint-desktop & one-click desktop launchers
-mkdir -p "${HOME}/.local/bin" "${HOME}/.local/share/applications"
+# 6. Install flowmint-mode, flowmint-eco, flowmint-desktop, flowmint-viz & one-click desktop launchers
+mkdir -p "${HOME}/.local/bin" "${HOME}/.local/share/applications" "${HOME}/.config/autostart"
 cp -f "${REPO_ROOT}/scripts/flowmint-mode" "${HOME}/.local/bin/flowmint-mode"
 cp -f "${REPO_ROOT}/desktop/flowmint-eco" "${HOME}/.local/bin/flowmint-eco"
 cp -f "${REPO_ROOT}/desktop/flowmint-desktop" "${HOME}/.local/bin/flowmint-desktop"
+cp -f "${REPO_ROOT}/desktop/flowmint-viz" "${HOME}/.local/bin/flowmint-viz"
 ln -sfn "${REPO_ROOT}/desktop/lyrics/flowmint_lyrics.py" "${HOME}/.local/bin/flowmint-lyrics"
 chmod +x "${HOME}/.local/bin/flowmint-mode" \
          "${HOME}/.local/bin/flowmint-eco" \
          "${HOME}/.local/bin/flowmint-desktop" \
+         "${HOME}/.local/bin/flowmint-viz" \
          "${REPO_ROOT}/desktop/lyrics/flowmint_lyrics.py"
+
+cat > "${HOME}/.config/autostart/flowmint-viz.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=FlowMint Audio Visualizer
+Exec=${HOME}/.local/bin/flowmint-viz
+X-GNOME-Autostart-enabled=true
+NoDisplay=true
+EOF
 
 for desktop in flowmint-toggle-theme.desktop flowmint-toggle-saver.desktop; do
     sed "s|Exec=flowmint-mode|Exec=${HOME}/.local/bin/flowmint-mode|g" \

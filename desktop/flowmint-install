@@ -293,6 +293,7 @@ def _install() -> None:
         _install_file(state, ROOT / "desktop/conky" / name, CONFIG_DIR / name)
     _install_file(state, ROOT / "desktop/flowmint-desktop", BIN_DIR / "flowmint-desktop")
     _install_file(state, ROOT / "desktop/flowmint-eco", BIN_DIR / "flowmint-eco")
+    _install_file(state, ROOT / "desktop/flowmint-viz", BIN_DIR / "flowmint-viz")
     _install_file(state, ROOT / "scripts/flowmint-mode", BIN_DIR / "flowmint-mode")
     default_wp = DATA_HOME / "backgrounds/FlowMint/flowmint-default-1366x768.jpg"
     for wp in sorted((ROOT / "assets/wallpapers").glob("flowmint-*.jpg")):
@@ -360,6 +361,15 @@ def _install() -> None:
         "NoDisplay=true\n"
     ).encode()
     _write_managed(state, CONFIG_HOME / "autostart/flowmint-desktop.desktop", autostart)
+    viz_autostart = (
+        "[Desktop Entry]\n"
+        "Type=Application\n"
+        "Name=FlowMint Audio Visualizer\n"
+        f"Exec={BIN_DIR / 'flowmint-viz'}\n"
+        "X-GNOME-Autostart-enabled=true\n"
+        "NoDisplay=true\n"
+    ).encode()
+    _write_managed(state, CONFIG_HOME / "autostart/flowmint-viz.desktop", viz_autostart)
 
     for ext_uuid in (BLUR_UUID, CORNERS_UUID, NOTIF_UUID, LYRICS_UUID):
         _append_list_setting(

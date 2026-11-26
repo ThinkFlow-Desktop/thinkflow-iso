@@ -1,0 +1,180 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""FlowMint 6-bar sensitive audio visualizer overlay (bottom-left above dock)."""
+
+import math
+import os
+import signal
+import struct
+import subprocess
+import sys
+import threading
+
+import cairo
+import gi
+
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+from gi.repository import Gdk, GLib, Gtk
+
+RATE = 8000
+CHUNK_SAMPLES = 320  # 25 FPS
+FREQS = [70, 160, 340, 720, 1450, 2800]
+NUM_BARS = len(FREQS)
+COEFFS = [2.0 * math.cos(2.0 * math.pi * f / RATE) for f in FREQS]
+
+
+def get_monitor_source():
+    try:
+        sink = subprocess.check_output(
+            ["pactl", "get-default-sink"], text=True, stderr=subprocess.DEVNULL
+        ).strip()
+        if sink:
+            return f"{sink}.monitor"
+    except Exception:
+        pass
+    return "@DEFAULT_MONITOR@"
+
+
+def goertzel_bands(samples):
+    levels = []
+    n = len(samples)
+    for coeff in COEFFS:
+        q1 = 0.0
+        q2 = 0.0
+        for s in samples:
+            q0 = coeff * q1 - q2 + s
+            q2 = q1
+            q1 = q0
+        mag = math.sqrt(max(0.0, q1 * q1 + q2 * q2 - q1 * q2 * coeff)) / (n * 0.5)
+        levels.append(mag)
+    return levels
+
+
+class FlowMintVisualizer(Gtk.Window):
+    def __init__(self):
+        super().__init__(type=Gtk.WindowType.TOPLEVEL)
+        self.set_title("FlowMintVisualizer")
+        self.set_decorated(False)
+        self.set_app_paintable(True)
+        self.set_skip_taskbar_hint(True)
+        self.set_skip_pager_hint(True)
+        self.set_keep_below(True)
+        self.set_accept_focus(False)
+        self.set_type_hint(Gdk.WindowTypeHint.DESKTOP)
+        self.stick()
+
+        screen = self.get_screen()
+        visual = screen.get_rgba_visual()
+        if visual:
+            self.set_visual(visual)
+
+        self.win_w = 96
+        self.win_h = 46
+        self.set_default_size(self.win_w, self.win_h)
+        mon = screen.get_primary_monitor()
+        geom = screen.get_monitor_geometry(mon)
+        # Bottom-left, floating well above the bottom dock (not touching)
+        self.move(geom.x + 42, geom.y + geom.height - self.win_h - 68)
+
+        self.bars = [0.08] * NUM_BARS
+        self.running = True
+
+        self.area = Gtk.DrawingArea()
+        self.area.connect("draw", self.on_draw)
+        self.add(self.area)
+
+        self.connect("realize", self.on_realize)
+        self.show_all()
+
+        t = threading.Thread(target=self.audio_loop, daemon=True)
+        t.start()
+
+    def on_realize(self, widget):
+        gdk_win = self.get_window()
+        if gdk_win:
+            # Click-through empty region
+            gdk_win.input_shape_combine_region(cairo.Region(), 0, 0)
+
+    def on_draw(self, widget, cr):
+        cr.set_operator(cairo.OPERATOR_SOURCE)
+        cr.set_source_rgba(0, 0, 0, 0)
+        cr.paint()
+        cr.set_operator(cairo.OPERATOR_OVER)
+
+        gap = 6
+        bar_w = 10
+        radius = bar_w / 2.0
+        max_h = self.win_h - 6
+
+        for i, val in enumerate(self.bars):
+            v = max(0.08, min(1.0, val))
+            h = max(6.0, v * max_h)
+            x = i * (bar_w + gap)
+            y = self.win_h - h - 2
+
+            # FlowMint ThinkPad Red (#E2231A) with subtle brightness boost at peaks
+            r = 0.886 + 0.10 * v
+            g = 0.137 + 0.12 * v
+            b = 0.102 + 0.08 * v
+            alpha = 0.45 + 0.55 * v
+            cr.set_source_rgba(r, g, b, alpha)
+
+            cr.new_sub_path()
+            cr.arc(x + radius, y + radius, radius, math.pi, 2 * math.pi)
+            cr.arc(x + radius, y + h - radius, radius, 0, math.pi)
+            cr.close_path()
+            cr.fill()
+        return False
+
+    def audio_loop(self):
+        dev = get_monitor_source()
+        cmd = [
+            "parec",
+            f"--device={dev}",
+            f"--rate={RATE}",
+            "--channels=1",
+            "--format=s16le",
+            "--latency-msec=25",
+        ]
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        smooth = [0.08] * NUM_BARS
+        peak_ref = 0.018
+        byte_count = CHUNK_SAMPLES * 2
+
+        try:
+            while self.running:
+                raw = proc.stdout.read(byte_count)
+                if not raw or len(raw) < byte_count:
+                    continue
+                samples = [x / 32768.0 for x in struct.unpack(f"<{CHUNK_SAMPLES}h", raw)]
+                bands = goertzel_bands(samples)
+                max_b = max(bands) if bands else 0.0
+                if max_b > peak_ref:
+                    peak_ref = 0.72 * peak_ref + 0.28 * max_b
+                else:
+                    peak_ref = max(0.008, peak_ref * 0.985)
+
+                for i, val in enumerate(bands):
+                    # High sensitivity curve
+                    norm = min(1.0, (val / peak_ref) ** 0.7)
+                    if norm > smooth[i]:
+                        smooth[i] = 0.78 * norm + 0.22 * smooth[i]
+                    else:
+                        smooth[i] = 0.30 * norm + 0.70 * smooth[i]
+
+                self.bars = list(smooth)
+                GLib.idle_add(self.area.queue_draw)
+        finally:
+            proc.terminate()
+
+
+def main():
+    signal.signal(signal.SIGTERM, lambda *_: Gtk.main_quit())
+    signal.signal(signal.SIGINT, lambda *_: Gtk.main_quit())
+    FlowMintVisualizer()
+    Gtk.main()
+
+
+if __name__ == "__main__":
+    main()

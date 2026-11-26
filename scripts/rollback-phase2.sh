@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Rollback script for FlowMint Phase 2 (removes Control Center & Launchpad applets).
+# Rollback script for FlowMint Phase 2 (removes Control Center applet).
 
 set -euo pipefail
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Basic verification tests for FlowMint Phase 2 (F3 Control Center + F4 Launchpad)."""
+"""Basic verification tests for FlowMint Phase 2 (F3 Control Center)."""
 
 import json
 import pathlib
@@ -22,25 +22,12 @@ class TestPhase2(unittest.TestCase):
         css = (cc_dir / "stylesheet.css").read_text(encoding="utf-8")
         self.assertIn(".menu.fm-cc-shell", css)
 
-    def test_launchpad_bundle(self):
-        lp_dir = REPO_ROOT / "shell" / "launchpad" / "flowmint-launchpad@flowmint"
-        meta = json.loads((lp_dir / "metadata.json").read_text(encoding="utf-8"))
-        self.assertEqual(meta["uuid"], "flowmint-launchpad@flowmint")
-        schema = json.loads((lp_dir / "settings-schema.json").read_text(encoding="utf-8"))
-        self.assertIn("launch-key", schema)
-        js = (lp_dir / "applet.js").read_text(encoding="utf-8")
-        for token in ("FlowMintLaunchpad", "fm-lp-backdrop", "Main.pushModal", "Main.popModal"):
-            self.assertIn(token, js)
-
     def test_js_syntax(self):
         if not shutil.which("node"):
             self.skipTest("node not installed")
-        for js in (
-            REPO_ROOT / "shell" / "control-center" / "flowmint-cc@flowmint" / "applet.js",
-            REPO_ROOT / "shell" / "launchpad" / "flowmint-launchpad@flowmint" / "applet.js",
-        ):
-            res = subprocess.run(["node", "--check", str(js)], capture_output=True, text=True)
-            self.assertEqual(res.returncode, 0, f"JS syntax error in {js}: {res.stderr}")
+        js = REPO_ROOT / "shell" / "control-center" / "flowmint-cc@flowmint" / "applet.js"
+        res = subprocess.run(["node", "--check", str(js)], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, f"JS syntax error in {js}: {res.stderr}")
 
     def test_phase2_scripts_syntax(self):
         for name in ("install-phase2.sh", "rollback-phase2.sh"):
