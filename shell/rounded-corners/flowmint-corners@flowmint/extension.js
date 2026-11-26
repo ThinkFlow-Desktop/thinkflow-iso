@@ -111,21 +111,23 @@ function _updateActor(actor) {
     effect.set_enabled(true);
 }
 
-function _untrackActor(actor) {
+function _untrackActor(actor, isDestroying = false) {
     const rec = _tracked.get(actor);
     if (!rec) return;
     _tracked.delete(actor);
     for (const id of rec.winSignals) {
         try { rec.metaWin.disconnect(id); } catch (_e) {}
     }
-    for (const id of rec.actorSignals) {
-        try { actor.disconnect(id); } catch (_e) {}
-    }
-    try {
-        if (actor.get_effect && actor.get_effect(EFFECT_NAME)) {
-            actor.remove_effect_by_name(EFFECT_NAME);
+    if (!isDestroying) {
+        for (const id of rec.actorSignals) {
+            try { actor.disconnect(id); } catch (_e) {}
         }
-    } catch (_e) {}
+        try {
+            if (rec.effect && rec.effect.get_actor && rec.effect.get_actor() === actor) {
+                actor.remove_effect(rec.effect);
+            }
+        } catch (_e) {}
+    }
 }
 
 function _trackActor(actor) {
@@ -153,7 +155,7 @@ function _trackActor(actor) {
         metaWin.connect("notify::fullscreen", () => _updateActor(actor)),
     ];
     const actorSignals = [
-        actor.connect("destroy", () => _untrackActor(actor)),
+        actor.connect("destroy", () => _untrackActor(actor, true)),
     ];
     _tracked.set(actor, { metaWin, effect, winSignals, actorSignals });
     _updateActor(actor);

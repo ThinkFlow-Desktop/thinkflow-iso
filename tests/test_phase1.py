@@ -139,6 +139,12 @@ class TestPhase1(unittest.TestCase):
         self.assertIn("_scheduleHardDismiss", notif_js)
         self.assertNotIn("actor.add_child", notif_js)
 
+        corners_js = (
+            REPO_ROOT / "shell/rounded-corners/flowmint-corners@flowmint/extension.js"
+        ).read_text(encoding="utf-8")
+        self.assertIn("_untrackActor(actor, true)", corners_js)
+        self.assertNotIn("remove_effect_by_name", corners_js)
+
         install_sh = (REPO_ROOT / "scripts/install-phase1.sh").read_text(encoding="utf-8")
         rollback_sh = (REPO_ROOT / "scripts/rollback-phase1.sh").read_text(encoding="utf-8")
         for item in (
