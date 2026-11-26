@@ -204,6 +204,25 @@ class TestPhase3(unittest.TestCase):
             # 3. Thumbnail generator safety on non-media
             self.assertIsNone(fm.generate_xdg_thumbnail({"path": str(p / "alpha.txt"), "mime": "text/plain", "uri": (p / "alpha.txt").as_uri()}))
 
+            # 4. Sort, recursive search, folder stats, prefs
+            (p / "sub" / "deep_match.txt").write_text("deep", encoding="utf-8")
+            rec_hits = fm.list_directory_entries(p.as_uri(), query="deep_match", recursive=True, tags_map={})
+            self.assertEqual([e["name"] for e in rec_hits], ["deep_match.txt"])
+            non_rec_hits = fm.list_directory_entries(p.as_uri(), query="deep_match", recursive=False, tags_map={})
+            self.assertEqual(non_rec_hits, [])
+
+            total_b, item_cnt = fm.compute_folder_stats(str(p / "sub"))
+            self.assertGreaterEqual(total_b, 6)
+            self.assertGreaterEqual(item_cnt, 3)
+
+            pref_file = p / "prefs.json"
+            prefs = fm.load_prefs(pref_file)
+            prefs["zoom_idx"] = 4
+            prefs["sort_by"] = "size"
+            fm.save_prefs(prefs, pref_file)
+            self.assertEqual(fm.load_prefs(pref_file)["zoom_idx"], 4)
+            self.assertEqual(fm.load_prefs(pref_file)["sort_by"], "size")
+
     def test_phase3_scripts_syntax(self):
         for name in ("install-phase3.sh", "rollback-phase3.sh"):
             sh = REPO_ROOT / "scripts" / name

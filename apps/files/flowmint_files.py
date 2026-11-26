@@ -30,6 +30,7 @@ HOME_URI = "__flowmint_home__"
 TAG_PREFIX = "__flowmint_tag__:"
 BOOKMARKS_FILE = pathlib.Path.home() / ".config/gtk-3.0/bookmarks"
 TAGS_FILE = pathlib.Path(os.environ.get("XDG_CONFIG_HOME", pathlib.Path.home() / ".config")) / "flowmint/files-tags.json"
+PREFS_FILE = pathlib.Path(os.environ.get("XDG_CONFIG_HOME", pathlib.Path.home() / ".config")) / "flowmint/files-prefs.json"
 THUMB_DIRS = (
     pathlib.Path.home() / ".cache/thumbnails/large",
     pathlib.Path.home() / ".cache/thumbnails/normal",
@@ -43,8 +44,9 @@ TAG_COLORS: dict[str, tuple[str, str]] = {
     "Proyek": ("#A855F7", "Proyek"),
 }
 
-ZOOM_LEVELS_GRID = (32, 48, 64, 96)
-ZOOM_LEVELS_LIST = (16, 20, 28, 36)
+ZOOM_LEVELS_GRID = (24, 32, 48, 64, 96, 128, 192, 256)
+ZOOM_LEVELS_LIST = (16, 20, 24, 28, 36, 48, 64, 96)
+DEFAULT_ZOOM_IDX = 2
 ARCHIVE_EXTS = (".zip", ".tar", ".tar.gz", ".tgz", ".tar.xz", ".tar.bz2")
 
 CSS = b"""
@@ -260,6 +262,22 @@ def toggle_bookmark(uri: str, label: str | None = None) -> bool:
     return True
 
 
+def compute_folder_stats(path: str, cancel_flag: threading.Event | None = None) -> tuple[int, int]:
+    """Return (total_bytes, item_count) for a directory without following symlinks."""
+    total_bytes = 0
+    count = 0
+    for root, dirs, files in os.walk(path, followlinks=False):
+        if cancel_flag and cancel_flag.is_set():
+            break
+        count += len(dirs) + len(files)
+        for fn in files:
+            try:
+                total_bytes += os.lstat(os.path.join(root, fn)).st_size
+            except OSError:
+                pass
+    return total_bytes, count
+
+
 def load_tags() -> dict[str, str]:
     try:
         data = json.loads(TAGS_FILE.read_text(encoding="utf-8"))
@@ -273,6 +291,37 @@ def save_tags(tags: dict[str, str]) -> None:
     tmp = TAGS_FILE.with_suffix(".tmp")
     tmp.write_text(json.dumps(tags, indent=2), encoding="utf-8")
     tmp.replace(TAGS_FILE)
+
+
+def load_prefs(prefs_file: pathlib.Path = PREFS_FILE) -> dict[str, Any]:
+    defaults: dict[str, Any] = {
+        "zoom_idx": DEFAULT_ZOOM_IDX,
+        "view_mode": "grid",
+        "show_hidden": False,
+        "sort_by": "name",
+        "sort_asc": True,
+        "width": 1060,
+        "height": 660,
+    }
+    try:
+        data = json.loads(prefs_file.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            defaults.update(data)
+    except (OSError, json.JSONDecodeError):
+        pass
+    defaults["zoom_idx"] = max(0, min(len(ZOOM_LEVELS_GRID) - 1, int(defaults.get("zoom_idx", DEFAULT_ZOOM_IDX))))
+    if defaults.get("view_mode") not in ("grid", "details", "columns"):
+        defaults["view_mode"] = "grid"
+    if defaults.get("sort_by") not in ("name", "size", "mime", "mtime"):
+        defaults["sort_by"] = "name"
+    return defaults
+
+
+def save_prefs(prefs: dict[str, Any], prefs_file: pathlib.Path = PREFS_FILE) -> None:
+    prefs_file.parent.mkdir(parents=True, exist_ok=True)
+    tmp = prefs_file.with_suffix(".tmp")
+    tmp.write_text(json.dumps(prefs, indent=2), encoding="utf-8")
+    tmp.replace(prefs_file)
 
 
 def get_git_summary(path_str: str | None) -> str | None:
@@ -366,11 +415,28 @@ def list_drives() -> list[dict[str, Any]]:
     return drives
 
 
+def sort_entries(entries: list[dict[str, Any]], sort_by: str = "name", sort_asc: bool = True) -> list[dict[str, Any]]:
+    key_fns: dict[str, Callable[[dict[str, Any]], Any]] = {
+        "name": lambda e: e["name"].lower(),
+        "mtime": lambda e: e.get("mtime", 0),
+        "mime": lambda e: (e.get("mime", "").lower(), e["name"].lower()),
+        "size": lambda e: (e.get("size", 0), e["name"].lower()),
+    }
+    key_fn = key_fns.get(sort_by, key_fns["name"])
+    dirs = sorted((e for e in entries if e["is_dir"]), key=key_fn, reverse=not sort_asc)
+    files = sorted((e for e in entries if not e["is_dir"]), key=key_fn, reverse=not sort_asc)
+    return dirs + files
+
+
 def list_directory_entries(
     location: str,
     *,
     show_hidden: bool = False,
     query: str = "",
+    sort_by: str = "name",
+    sort_asc: bool = True,
+    recursive: bool = False,
+    max_results: int = 400,
     tags_map: dict[str, str] | None = None,
 ) -> list[dict[str, Any]]:
     tags = tags_map if tags_map is not None else load_tags()
@@ -395,14 +461,38 @@ def list_directory_entries(
             if q and q not in name.lower():
                 continue
             entries.append(_info_to_entry(gf, info, tags))
-        entries.sort(key=lambda e: (not e["is_dir"], e["name"].lower()))
-        return entries
+        return sort_entries(entries, sort_by, sort_asc)
 
     gf = Gio.File.new_for_uri(location) if "://" in location else Gio.File.new_for_path(location)
     attrs = (
         "standard::name,standard::display-name,standard::type,standard::size,"
         "standard::icon,standard::content-type,standard::is-hidden,time::modified"
     )
+    local_root = gf.get_path() if location.startswith("file://") else None
+    if q and recursive and local_root and os.path.isdir(local_root):
+        base_depth = local_root.rstrip(os.sep).count(os.sep)
+        for cur_root, dirs, files in os.walk(local_root):
+            if not show_hidden:
+                dirs[:] = [d for d in dirs if not d.startswith(".")]
+            if cur_root.rstrip(os.sep).count(os.sep) - base_depth >= 6:
+                dirs[:] = []
+            for item_name in dirs + files:
+                if not show_hidden and item_name.startswith("."):
+                    continue
+                if q not in item_name.lower():
+                    continue
+                child = Gio.File.new_for_path(os.path.join(cur_root, item_name))
+                try:
+                    info = child.query_info(attrs, Gio.FileQueryInfoFlags.NONE, None)
+                except GLib.Error:
+                    continue
+                entries.append(_info_to_entry(child, info, tags))
+                if len(entries) >= max_results:
+                    break
+            if len(entries) >= max_results:
+                break
+        return sort_entries(entries, sort_by, sort_asc)
+
     enum = gf.enumerate_children(attrs, Gio.FileQueryInfoFlags.NONE, None)
     while True:
         info = enum.next_file(None)
@@ -416,8 +506,7 @@ def list_directory_entries(
         child = gf.get_child(info.get_name())
         entries.append(_info_to_entry(child, info, tags))
     enum.close(None)
-    entries.sort(key=lambda e: (not e["is_dir"], e["name"].lower()))
-    return entries
+    return sort_entries(entries, sort_by, sort_asc)
 
 
 def _info_to_entry(gfile: Gio.File, info: Gio.FileInfo, tags: dict[str, str]) -> dict[str, Any]:
@@ -689,8 +778,10 @@ class FilePane(Gtk.Box):
         self.location = initial_uri
         self.history: list[str] = [initial_uri]
         self.hist_idx = 0
-        self.view_mode = "grid"
-        self.show_hidden = False
+        self.view_mode = getattr(app, "prefs", {}).get("view_mode", "grid")
+        self.show_hidden = bool(getattr(app, "prefs", {}).get("show_hidden", False))
+        self.sort_by = getattr(app, "prefs", {}).get("sort_by", "name")
+        self.sort_asc = bool(getattr(app, "prefs", {}).get("sort_asc", True))
         self.search_query = ""
         self.entries: list[dict[str, Any]] = []
         self.path_edit_mode = False
@@ -728,10 +819,17 @@ class FilePane(Gtk.Box):
         tb.pack_start(self._icon_btn("document-edit-symbolic", "Ketik alamat path (Ctrl+L)", lambda *_: self.set_path_edit_mode(True)), False, False, 0)
 
         self.search_entry = Gtk.SearchEntry()
-        self.search_entry.set_placeholder_text("Cari di folder...")
+        self.search_entry.set_placeholder_text("Cari (+subfolder)...")
         self.search_entry.set_width_chars(15)
         self.search_entry.connect("search-changed", self._on_search_changed)
         tb.pack_start(self.search_entry, False, False, 0)
+
+        self.btn_sub_search = Gtk.ToggleButton(label="Sub")
+        self.btn_sub_search.set_active(True)
+        self.btn_sub_search.set_relief(Gtk.ReliefStyle.NONE)
+        self.btn_sub_search.set_tooltip_text("Sertakan subfolder saat mencari")
+        self.btn_sub_search.connect("toggled", lambda *_: self.search_query and self.refresh())
+        tb.pack_start(self.btn_sub_search, False, False, 0)
 
         for mode, icon, tip in (
             ("grid", "view-grid-symbolic", "Tampilan Kisi (Grid)"),
@@ -793,13 +891,20 @@ class FilePane(Gtk.Box):
         col_name.add_attribute(r_txt, "text", 1)
         col_name.set_expand(True)
         col_name.set_resizable(True)
+        col_name.set_clickable(True)
+        col_name.connect("clicked", lambda *_: self.set_sort("name"))
         self.list_view.append_column(col_name)
+        self._sort_cols: dict[str, Gtk.TreeViewColumn] = {"name": col_name}
 
-        for idx, title, w in ((2, "Diubah", 130), (3, "Tipe", 150), (4, "Ukuran", 90)):
+        for idx, title, w, skey in ((2, "Diubah", 130, "mtime"), (3, "Tipe", 150, "mime"), (4, "Ukuran", 90, "size")):
             col = Gtk.TreeViewColumn(title, Gtk.CellRendererText(), text=idx)
             col.set_min_width(w)
             col.set_resizable(True)
+            col.set_clickable(True)
+            col.connect("clicked", lambda _c, k=skey: self.set_sort(k))
             self.list_view.append_column(col)
+            self._sort_cols[skey] = col
+        self._sync_sort_indicators()
 
         list_scroll = Gtk.ScrolledWindow()
         list_scroll.add(self.list_view)
@@ -864,7 +969,36 @@ class FilePane(Gtk.Box):
 
     def set_view_mode(self, mode: str) -> None:
         self.view_mode = mode
+        if hasattr(self.app, "prefs"):
+            self.app.prefs["view_mode"] = mode
+            save_prefs(self.app.prefs)
         self.refresh()
+
+    def set_sort(self, sort_by: str, sort_asc: bool | None = None) -> None:
+        if sort_asc is not None:
+            self.sort_by = sort_by
+            self.sort_asc = sort_asc
+        elif self.sort_by == sort_by:
+            self.sort_asc = not self.sort_asc
+        else:
+            self.sort_by = sort_by
+            self.sort_asc = True
+        if hasattr(self.app, "prefs"):
+            self.app.prefs["sort_by"] = self.sort_by
+            self.app.prefs["sort_asc"] = self.sort_asc
+            save_prefs(self.app.prefs)
+        self._sync_sort_indicators()
+        if self.entries:
+            self.entries = sort_entries(self.entries, self.sort_by, self.sort_asc)
+            self.repopulate_view()
+
+    def _sync_sort_indicators(self) -> None:
+        order = Gtk.SortType.ASCENDING if self.sort_asc else Gtk.SortType.DESCENDING
+        for k, col in self._sort_cols.items():
+            active = k == self.sort_by
+            col.set_sort_indicator(active)
+            if active:
+                col.set_sort_order(order)
 
     def navigate(self, uri: str, record: bool = True) -> None:
         self.app.active_pane = self
@@ -932,6 +1066,9 @@ class FilePane(Gtk.Box):
                 self.location,
                 show_hidden=self.show_hidden,
                 query=self.search_query,
+                sort_by=self.sort_by,
+                sort_asc=self.sort_asc,
+                recursive=self.btn_sub_search.get_active(),
             )
         except GLib.Error as err:
             self.entries = []
@@ -1064,6 +1201,16 @@ class FilePane(Gtk.Box):
             dflow.add(card)
         self.home_box.pack_start(dflow, False, False, 0)
         self.home_box.show_all()
+
+    def repopulate_view(self) -> None:
+        if self.location == HOME_URI:
+            return
+        if self.view_mode == "grid":
+            self._populate_grid()
+        elif self.view_mode == "details":
+            self._populate_details()
+        else:
+            self._populate_columns()
 
     def _populate_grid(self) -> None:
         sz = ZOOM_LEVELS_GRID[self.app.zoom_idx]
@@ -1335,7 +1482,8 @@ class FilePane(Gtk.Box):
 class FlowMintFilesWindow(Gtk.Window):
     def __init__(self, initial_uri: str = HOME_URI) -> None:
         super().__init__(title=APP_TITLE)
-        self.set_default_size(1060, 660)
+        self.prefs = load_prefs()
+        self.set_default_size(int(self.prefs["width"]), int(self.prefs["height"]))
         self.get_style_context().add_class("fm-files-win")
         self.set_icon_name("system-file-manager")
 
@@ -1347,10 +1495,26 @@ class FlowMintFilesWindow(Gtk.Window):
 
         self.clipboard_uris: list[str] = []
         self.clipboard_cut = False
+        self.undo_stack: list[dict[str, Any]] = []
         self.tabs: list[dict[str, Any]] = []
         self.active_pane: FilePane | None = None
         self.sidebar_rows: dict[str, Gtk.Widget] = {}
-        self.zoom_idx = 1  # default: 48px Grid / 20px List
+        self.zoom_idx = int(self.prefs["zoom_idx"])
+        self.connect("delete-event", self._on_delete_save_prefs)
+        self.accel_group = Gtk.AccelGroup()
+        self.add_accel_group(self.accel_group)
+        for accel_str, cb in (
+            ("<Control>plus", lambda *_: (self.adjust_zoom(+1), True)[1]),
+            ("<Control>equal", lambda *_: (self.adjust_zoom(+1), True)[1]),
+            ("<Control>KP_Add", lambda *_: (self.adjust_zoom(+1), True)[1]),
+            ("<Control>minus", lambda *_: (self.adjust_zoom(-1), True)[1]),
+            ("<Control>KP_Subtract", lambda *_: (self.adjust_zoom(-1), True)[1]),
+            ("<Control>0", lambda *_: (self.set_zoom_idx(DEFAULT_ZOOM_IDX), True)[1]),
+            ("<Control>KP_0", lambda *_: (self.set_zoom_idx(DEFAULT_ZOOM_IDX), True)[1]),
+        ):
+            key, mods = Gtk.accelerator_parse(accel_str)
+            if key:
+                self.accel_group.connect(key, mods, Gtk.AccelFlags.VISIBLE, cb)
 
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         self.add(root)
@@ -1443,18 +1607,18 @@ class FlowMintFilesWindow(Gtk.Window):
         self.status_lbl = Gtk.Label(xalign=0)
         sb.pack_start(self.status_lbl, True, True, 0)
 
-        btn_z_out = Gtk.Button.new_from_icon_name("zoom-out-symbolic", Gtk.IconSize.MENU)
-        btn_z_out.set_relief(Gtk.ReliefStyle.NONE)
-        btn_z_out.set_tooltip_text("Perkecil ukuran ikon (Ctrl+-)")
-        btn_z_out.connect("clicked", lambda *_: self.adjust_zoom(-1))
+        self.btn_z_out = Gtk.Button.new_from_icon_name("zoom-out-symbolic", Gtk.IconSize.MENU)
+        self.btn_z_out.set_relief(Gtk.ReliefStyle.NONE)
+        self.btn_z_out.set_tooltip_text("Perkecil ukuran ikon (Ctrl+-)")
+        self.btn_z_out.connect("clicked", lambda *_: self.adjust_zoom(-1))
         self.zoom_lbl = Gtk.Label(label=f"{ZOOM_LEVELS_GRID[self.zoom_idx]}px")
-        btn_z_in = Gtk.Button.new_from_icon_name("zoom-in-symbolic", Gtk.IconSize.MENU)
-        btn_z_in.set_relief(Gtk.ReliefStyle.NONE)
-        btn_z_in.set_tooltip_text("Perbesar ukuran ikon (Ctrl++)")
-        btn_z_in.connect("clicked", lambda *_: self.adjust_zoom(+1))
-        sb.pack_end(btn_z_in, False, False, 0)
+        self.btn_z_in = Gtk.Button.new_from_icon_name("zoom-in-symbolic", Gtk.IconSize.MENU)
+        self.btn_z_in.set_relief(Gtk.ReliefStyle.NONE)
+        self.btn_z_in.set_tooltip_text("Perbesar ukuran ikon (Ctrl++)")
+        self.btn_z_in.connect("clicked", lambda *_: self.adjust_zoom(+1))
+        sb.pack_end(self.btn_z_in, False, False, 0)
         sb.pack_end(self.zoom_lbl, False, False, 2)
-        sb.pack_end(btn_z_out, False, False, 0)
+        sb.pack_end(self.btn_z_out, False, False, 0)
         root.pack_end(sb, False, False, 0)
 
         self.vol_monitor = Gio.VolumeMonitor.get()
@@ -1496,6 +1660,8 @@ class FlowMintFilesWindow(Gtk.Window):
         item(m_file, "Keluar (Ctrl+Q)", lambda: self.close())
 
         m_edit = add_menu("Sunting")
+        item(m_edit, "Urungkan (Ctrl+Z)", lambda: self.undo_last())
+        m_edit.append(Gtk.SeparatorMenuItem())
         item(m_edit, "Potong (Ctrl+X)", lambda: self.active_pane and self._copy_entries(self.active_pane.selected_entries(), cut=True))
         item(m_edit, "Salin (Ctrl+C)", lambda: self.active_pane and self._copy_entries(self.active_pane.selected_entries(), cut=False))
         item(m_edit, "Tempel (Ctrl+V)", lambda: self.active_pane and self._paste_into(self.active_pane))
@@ -1511,13 +1677,24 @@ class FlowMintFilesWindow(Gtk.Window):
         item(m_view, "Kisi (Grid)", lambda: self.active_pane and self.active_pane.set_view_mode("grid"))
         item(m_view, "Detail (List)", lambda: self.active_pane and self.active_pane.set_view_mode("details"))
         item(m_view, "Kolom (Miller Columns)", lambda: self.active_pane and self.active_pane.set_view_mode("columns"))
+        m_sort_mi = Gtk.MenuItem(label="Urutkan Berdasarkan")
+        m_sort = Gtk.Menu()
+        item(m_sort, "Nama", lambda: self.active_pane and self.active_pane.set_sort("name"))
+        item(m_sort, "Ukuran", lambda: self.active_pane and self.active_pane.set_sort("size"))
+        item(m_sort, "Tipe", lambda: self.active_pane and self.active_pane.set_sort("mime"))
+        item(m_sort, "Tanggal Diubah", lambda: self.active_pane and self.active_pane.set_sort("mtime"))
+        m_sort.append(Gtk.SeparatorMenuItem())
+        item(m_sort, "Naik (A-Z / Kecil-Besar)", lambda: self.active_pane and self.active_pane.set_sort(self.active_pane.sort_by, True))
+        item(m_sort, "Turun (Z-A / Besar-Kecil)", lambda: self.active_pane and self.active_pane.set_sort(self.active_pane.sort_by, False))
+        m_sort_mi.set_submenu(m_sort)
+        m_view.append(m_sort_mi)
         m_view.append(Gtk.SeparatorMenuItem())
         item(m_view, "Panel Ganda / Dual Pane (F3)", lambda: self.btn_dual.set_active(not self.btn_dual.get_active()))
         item(m_view, "Panel Pratinjau (Spasi)", lambda: self.btn_preview.set_active(not self.btn_preview.get_active()))
         m_view.append(Gtk.SeparatorMenuItem())
         item(m_view, "Perbesar Ikon (Ctrl++)", lambda: self.adjust_zoom(+1))
         item(m_view, "Perkecil Ikon (Ctrl+-)", lambda: self.adjust_zoom(-1))
-        item(m_view, "Ukuran Normal (Ctrl+0)", lambda: self.set_zoom_idx(1))
+        item(m_view, "Ukuran Normal (Ctrl+0)", lambda: self.set_zoom_idx(DEFAULT_ZOOM_IDX))
         m_view.append(Gtk.SeparatorMenuItem())
         item(m_view, "Tampilkan Berkas Tersembunyi (Ctrl+H)", lambda: self._toggle_hidden())
         item(m_view, "Segarkan (F5)", lambda: self.active_pane and self.active_pane.refresh())
@@ -1555,19 +1732,35 @@ class FlowMintFilesWindow(Gtk.Window):
             self.m_bookmark.append(mi)
         self.m_bookmark.show_all()
 
+    def _on_delete_save_prefs(self, *_args: Any) -> bool:
+        w, h = self.get_size()
+        self.prefs["width"] = w
+        self.prefs["height"] = h
+        save_prefs(self.prefs)
+        return False
+
     def _toggle_hidden(self) -> None:
         if self.active_pane:
             self.active_pane.show_hidden = not self.active_pane.show_hidden
+            self.prefs["show_hidden"] = self.active_pane.show_hidden
+            save_prefs(self.prefs)
             self.active_pane.refresh()
 
     def adjust_zoom(self, delta: int) -> None:
         self.set_zoom_idx(max(0, min(len(ZOOM_LEVELS_GRID) - 1, self.zoom_idx + delta)))
 
     def set_zoom_idx(self, idx: int) -> None:
+        idx = max(0, min(len(ZOOM_LEVELS_GRID) - 1, idx))
         self.zoom_idx = idx
+        self.prefs["zoom_idx"] = idx
+        save_prefs(self.prefs)
         self.zoom_lbl.set_text(f"{ZOOM_LEVELS_GRID[idx]}px")
-        if self.active_pane:
-            self.active_pane.refresh()
+        self.btn_z_out.set_sensitive(idx > 0)
+        self.btn_z_in.set_sensitive(idx < len(ZOOM_LEVELS_GRID) - 1)
+        for tab in self.tabs:
+            tab["pane1"].repopulate_view()
+            if tab.get("pane2"):
+                tab["pane2"].repopulate_view()
 
     def _show_about(self) -> None:
         dlg = Gtk.MessageDialog(
@@ -1883,6 +2076,50 @@ class FlowMintFilesWindow(Gtk.Window):
             self.status_lbl.set_text(f"{total} item  •  {pane.location}")
 
     def open_uri(self, uri: str) -> None:
+        if uri.startswith("file://"):
+            path = Gio.File.new_for_uri(uri).get_path()
+            if path and os.path.isfile(path):
+                if path.lower().endswith(".desktop"):
+                    try:
+                        dapp = Gio.DesktopAppInfo.new_from_filename(path)
+                        if dapp:
+                            dapp.launch([], None)
+                            return
+                    except Exception:
+                        pass
+                if os.access(path, os.X_OK):
+                    try:
+                        info = Gio.File.new_for_path(path).query_info("standard::content-type", Gio.FileQueryInfoFlags.NONE, None)
+                        mime = info.get_content_type() or ""
+                    except GLib.Error:
+                        mime = ""
+                    is_script = Gio.content_type_is_a(mime, "application/x-shellscript") or path.lower().endswith((".sh", ".appimage", ".run"))
+                    is_bin = Gio.content_type_is_a(mime, "application/x-executable")
+                    if is_script or is_bin:
+                        dlg = Gtk.Dialog(title="Berkas yang Dapat Dieksekusi", transient_for=self, flags=0)
+                        dlg.add_button("Jalankan", 1)
+                        dlg.add_button("Jalankan di Terminal", 2)
+                        if is_script:
+                            dlg.add_button("Buka sebagai Teks", 3)
+                        dlg.add_button("Batal", Gtk.ResponseType.CANCEL)
+                        box = dlg.get_content_area()
+                        box.set_border_width(12)
+                        box.pack_start(Gtk.Label(label=f"Jalankan '{pathlib.Path(path).name}'?", xalign=0), False, False, 0)
+                        dlg.show_all()
+                        resp = dlg.run()
+                        dlg.destroy()
+                        if resp == 1:
+                            subprocess.Popen([path], cwd=str(pathlib.Path(path).parent), start_new_session=True)
+                            return
+                        if resp == 2:
+                            for term in ("gnome-terminal", "x-terminal-emulator", "xterm"):
+                                if shutil.which(term):
+                                    flag = "--" if term == "gnome-terminal" else "-e"
+                                    subprocess.Popen([term, flag, path], cwd=str(pathlib.Path(path).parent), start_new_session=True)
+                                    return
+                            return
+                        if resp != 3:
+                            return
         try:
             Gio.AppInfo.launch_default_for_uri(uri, None)
         except GLib.Error as err:
@@ -1890,28 +2127,132 @@ class FlowMintFilesWindow(Gtk.Window):
 
     def _open_with_dialog(self, entry: dict[str, Any]) -> None:
         dlg = Gtk.AppChooserDialog(parent=self, flags=0, file=Gio.File.new_for_uri(entry["uri"]))
+        chk_default = Gtk.CheckButton(label="Jadikan aplikasi bawaan untuk tipe berkas ini")
+        dlg.get_content_area().pack_start(chk_default, False, False, 4)
+        chk_default.show()
         if dlg.run() == Gtk.ResponseType.OK:
             app_info = dlg.get_app_info()
             if app_info:
+                if chk_default.get_active() and entry.get("mime"):
+                    try:
+                        app_info.set_as_default_for_type(entry["mime"])
+                    except GLib.Error as err:
+                        self.show_error(f"Gagal menyetel aplikasi bawaan: {err.message}")
                 app_info.launch_uris([entry["uri"]], None)
         dlg.destroy()
 
     def _show_properties(self, entry: dict[str, Any]) -> None:
-        dlg = Gtk.MessageDialog(
-            transient_for=self, flags=0, message_type=Gtk.MessageType.INFO, buttons=Gtk.ButtonsType.OK,
-            text=entry["name"],
+        dlg = Gtk.Dialog(title=f"Properti — {entry['name']}", transient_for=self, flags=0)
+        dlg.add_button("Tutup", Gtk.ResponseType.CLOSE)
+        dlg.set_default_size(400, 320)
+
+        nb = Gtk.Notebook()
+        nb.set_border_width(8)
+        dlg.get_content_area().pack_start(nb, True, True, 0)
+
+        # Tab 1: Umum
+        grid = Gtk.Grid(column_spacing=12, row_spacing=8)
+        grid.set_border_width(12)
+        size_val_lbl = Gtk.Label(
+            label="Menghitung..." if entry["is_dir"] and entry.get("path") else entry["size_str"],
+            xalign=0,
+            selectable=True,
         )
-        lines = [
-            f"Tipe: {entry['mime']}",
-            f"Ukuran: {entry['size_str']}",
-            f"Lokasi: {entry['path'] or entry['uri']}",
-            f"Diubah: {entry['mod_str']}",
+        rows_info: list[tuple[str, str | Gtk.Widget]] = [
+            ("Nama:", entry["name"]),
+            ("Tipe:", entry["mime"]),
+            ("Ukuran:", size_val_lbl),
+            ("Lokasi:", entry["path"] or entry["uri"]),
+            ("Diubah:", entry["mod_str"]),
         ]
-        if entry["path"] and os.path.exists(entry["path"]):
-            st = os.stat(entry["path"])
-            lines.append(f"Izin (octal): {oct(st.st_mode & 0o777)}")
-        dlg.format_secondary_text("\n".join(lines))
+        for r_idx, (k_txt, v_obj) in enumerate(rows_info):
+            kl = Gtk.Label(xalign=0)
+            kl.set_markup(f"<b>{GLib.markup_escape_text(k_txt)}</b>")
+            grid.attach(kl, 0, r_idx, 1, 1)
+            if isinstance(v_obj, Gtk.Widget):
+                grid.attach(v_obj, 1, r_idx, 1, 1)
+            else:
+                vl = Gtk.Label(label=v_obj, xalign=0, wrap=True, selectable=True)
+                vl.set_max_width_chars(38)
+                grid.attach(vl, 1, r_idx, 1, 1)
+        nb.append_page(grid, Gtk.Label(label="Umum"))
+
+        cancel_stats = threading.Event()
+        if entry["is_dir"] and entry.get("path") and os.path.isdir(entry["path"]):
+            dir_path = entry["path"]
+
+            def calc_worker() -> None:
+                total_b, cnt = compute_folder_stats(dir_path, cancel_stats)
+                if not cancel_stats.is_set():
+                    GLib.idle_add(
+                        lambda: size_val_lbl.set_text(f"{human_size(total_b)} ({cnt} item)") and False
+                    )
+
+            threading.Thread(target=calc_worker, daemon=True).start()
+
+        # Tab 2: Izin (Permissions)
+        if entry.get("path") and os.path.exists(entry["path"]):
+            p_str = entry["path"]
+            perm_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            perm_box.set_border_width(12)
+            st_mode = os.stat(p_str).st_mode & 0o777
+            octal_lbl = Gtk.Label(label=f"Mode oktal: {oct(st_mode)}", xalign=0)
+            perm_box.pack_start(octal_lbl, False, False, 0)
+
+            perm_grid = Gtk.Grid(column_spacing=12, row_spacing=6)
+            for c_idx, hdr in enumerate(("Kelompok", "Baca (R)", "Tulis (W)", "Eksekusi (X)")):
+                hl = Gtk.Label(xalign=0)
+                hl.set_markup(f"<b>{hdr}</b>")
+                perm_grid.attach(hl, c_idx, 0, 1, 1)
+
+            bit_map = [
+                ("Pemilik", 0o400, 0o200, 0o100),
+                ("Grup", 0o040, 0o020, 0o010),
+                ("Lainnya", 0o004, 0o002, 0o001),
+            ]
+            chk_exec_owner: Gtk.CheckButton | None = None
+            chk_exec_quick: Gtk.CheckButton | None = None
+            updating_perm = False
+
+            def apply_bit(bit: int, active: bool) -> None:
+                nonlocal updating_perm
+                if updating_perm:
+                    return
+                try:
+                    cur = os.stat(p_str).st_mode & 0o777
+                    nxt = (cur | bit) if active else (cur & ~bit)
+                    os.chmod(p_str, nxt)
+                    octal_lbl.set_text(f"Mode oktal: {oct(nxt)}")
+                    updating_perm = True
+                    if bit == 0o100 and chk_exec_quick is not None:
+                        chk_exec_quick.set_active(bool(nxt & 0o100))
+                    if chk_exec_owner is not None:
+                        chk_exec_owner.set_active(bool(nxt & 0o100))
+                    updating_perm = False
+                except OSError as err:
+                    self.show_error(f"Gagal mengubah izin: {err}")
+
+            for r_idx, (grp_lbl, br, bw, bx) in enumerate(bit_map, start=1):
+                perm_grid.attach(Gtk.Label(label=grp_lbl, xalign=0), 0, r_idx, 1, 1)
+                for c_idx, bit in enumerate((br, bw, bx), start=1):
+                    chk = Gtk.CheckButton()
+                    chk.set_active(bool(st_mode & bit))
+                    chk.connect("toggled", lambda w, b=bit: apply_bit(b, w.get_active()))
+                    perm_grid.attach(chk, c_idx, r_idx, 1, 1)
+                    if grp_lbl == "Pemilik" and bit == 0o100:
+                        chk_exec_owner = chk
+
+            perm_box.pack_start(perm_grid, False, False, 4)
+            if not entry["is_dir"]:
+                chk_exec_quick = Gtk.CheckButton(label="Izinkan mengeksekusi berkas sebagai program")
+                chk_exec_quick.set_active(bool(st_mode & 0o100))
+                chk_exec_quick.connect("toggled", lambda w: apply_bit(0o100, w.get_active()))
+                perm_box.pack_start(chk_exec_quick, False, False, 4)
+            nb.append_page(perm_box, Gtk.Label(label="Izin"))
+
+        dlg.show_all()
         dlg.run()
+        cancel_stats.set()
         dlg.destroy()
 
     def show_error(self, msg: str) -> None:
@@ -1970,14 +2311,14 @@ class FlowMintFilesWindow(Gtk.Window):
         if ctrl and kv == Gdk.KEY_a and pane and not typing:
             pane.select_all()
             return True
-        if ctrl and kv in (Gdk.KEY_plus, Gdk.KEY_equal):
+        if ctrl and kv in (Gdk.KEY_plus, Gdk.KEY_equal, Gdk.KEY_KP_Add):
             self.adjust_zoom(+1)
             return True
-        if ctrl and kv == Gdk.KEY_minus:
+        if ctrl and kv in (Gdk.KEY_minus, Gdk.KEY_KP_Subtract):
             self.adjust_zoom(-1)
             return True
-        if ctrl and kv == Gdk.KEY_0:
-            self.set_zoom_idx(1)
+        if ctrl and kv in (Gdk.KEY_0, Gdk.KEY_KP_0):
+            self.set_zoom_idx(DEFAULT_ZOOM_IDX)
             return True
         if ctrl and shift and kv == Gdk.KEY_N and pane:
             self._create_folder(pane)
@@ -2023,6 +2364,9 @@ class FlowMintFilesWindow(Gtk.Window):
             if sel:
                 self._trash_entries(pane, sel)
             return True
+        if ctrl and kv == Gdk.KEY_z and pane and not typing:
+            self.undo_last()
+            return True
         if ctrl and kv == Gdk.KEY_c and pane and not typing:
             self._copy_entries(pane.selected_entries(), cut=False)
             return True
@@ -2054,11 +2398,10 @@ class FlowMintFilesWindow(Gtk.Window):
             self.status_lbl.set_text(msg)
 
     def refresh_all_panes(self) -> None:
-        for idx in range(len(self.tabs)):
-            p_left, p_right = self._tab_panes(self.tabs[idx])
-            p_left.refresh()
-            if p_right:
-                p_right.refresh()
+        for tab in self.tabs:
+            tab["pane1"].refresh()
+            if tab.get("pane2"):
+                tab["pane2"].refresh()
 
     def _prompt_conflict_sync(self, src: Gio.File, dst: Gio.File) -> tuple[str, bool]:
         """Must be called from a worker thread; blocks until user picks an action on main thread."""
@@ -2109,6 +2452,7 @@ class FlowMintFilesWindow(Gtk.Window):
             sticky_policy: str | None = None
             errors: list[str] = []
             total = max(1, len(uris))
+            moved_pairs: list[tuple[str, str]] = []
 
             def resolver(s: Gio.File, d: Gio.File) -> str:
                 nonlocal sticky_policy
@@ -2140,7 +2484,7 @@ class FlowMintFilesWindow(Gtk.Window):
                     )
 
                 try:
-                    copy_or_move_recursive(
+                    final_dst = copy_or_move_recursive(
                         src,
                         dst,
                         move=move,
@@ -2148,9 +2492,16 @@ class FlowMintFilesWindow(Gtk.Window):
                         on_progress=on_prog,
                         cancel_flag=cancel_evt,
                     )
+                    if move and not cancel_evt.is_set():
+                        src_parent = src.get_parent()
+                        if src_parent:
+                            moved_pairs.append((final_dst.get_uri(), src_parent.get_uri()))
                 except GLib.Error as err:
                     errors.append(f"{name}: {err.message}")
                 GLib.idle_add(lambda i=idx: self.progress_bar.set_fraction((i + 1) / total) and False)
+
+            if moved_pairs:
+                self.undo_stack.append({"kind": "move", "pairs": moved_pairs})
 
             def done_ui() -> bool:
                 if errors:
@@ -2198,10 +2549,68 @@ class FlowMintFilesWindow(Gtk.Window):
         if not new_name or new_name == entry["name"]:
             return
         try:
-            Gio.File.new_for_uri(entry["uri"]).set_display_name(new_name, None)
+            new_gf = Gio.File.new_for_uri(entry["uri"]).set_display_name(new_name, None)
+            self.undo_stack.append({"kind": "rename", "uri": new_gf.get_uri(), "old_name": entry["name"]})
             pane.refresh()
         except GLib.Error as err:
             self.show_error(f"Gagal mengubah nama: {err.message}")
+
+    def _create_symlink(self, pane: FilePane, entry: dict[str, Any]) -> None:
+        src_path = entry.get("path")
+        if not src_path:
+            return
+        dst_gf = unique_dest_file(Gio.File.new_for_uri(pane.location).get_child(f"Tautan ke {entry['name']}"))
+        dst_path = dst_gf.get_path()
+        if not dst_path:
+            return
+        try:
+            os.symlink(src_path, dst_path)
+            pane.refresh()
+        except OSError as err:
+            self.show_error(f"Gagal membuat tautan: {err}")
+
+    def undo_last(self) -> None:
+        if not self.undo_stack:
+            self.status_lbl.set_text("Tidak ada aksi yang bisa diurungkan")
+            return
+        act = self.undo_stack.pop()
+        kind = act["kind"]
+        if kind == "rename":
+            try:
+                Gio.File.new_for_uri(act["uri"]).set_display_name(act["old_name"], None)
+            except GLib.Error as err:
+                self.show_error(f"Gagal mengurungkan ubah nama: {err.message}")
+            self.refresh_all_panes()
+        elif kind == "move":
+            for dst_uri, orig_parent_uri in act["pairs"]:
+                src = Gio.File.new_for_uri(dst_uri)
+                parent = Gio.File.new_for_uri(orig_parent_uri)
+                dst = parent.get_child(src.get_basename() or "item")
+                try:
+                    copy_or_move_recursive(src, dst, move=True)
+                except GLib.Error as err:
+                    self.show_error(f"Gagal mengurungkan pemindahan: {err.message}")
+            self.refresh_all_panes()
+        elif kind == "trash":
+            trash_entries = list_directory_entries("trash:///", show_hidden=True)
+            by_orig: dict[str, list[str]] = {}
+            for te in trash_entries:
+                gf = Gio.File.new_for_uri(te["uri"])
+                try:
+                    info = gf.query_info("trash::orig-path", Gio.FileQueryInfoFlags.NONE, None)
+                    op = info.get_attribute_byte_string("trash::orig-path")
+                    if op:
+                        by_orig.setdefault(op, []).append(te["uri"])
+                except GLib.Error:
+                    pass
+            for op in act["orig_paths"]:
+                uris = by_orig.get(op)
+                if uris:
+                    try:
+                        restore_from_trash(uris[-1])
+                    except GLib.Error as err:
+                        self.show_error(f"Gagal memulihkan: {err.message}")
+            self.refresh_all_panes()
 
     def _duplicate_entry(self, pane: FilePane, entry: dict[str, Any]) -> None:
         src = Gio.File.new_for_uri(entry["uri"])
@@ -2236,11 +2645,16 @@ class FlowMintFilesWindow(Gtk.Window):
         if pane.location == "trash:///":
             self._delete_permanently(pane, entries)
             return
+        trashed_paths: list[str] = []
         for ent in entries:
             try:
                 Gio.File.new_for_uri(ent["uri"]).trash(None)
+                if ent.get("path"):
+                    trashed_paths.append(ent["path"])
             except GLib.Error as err:
                 self.show_error(f"Gagal memindahkan ke Sampah: {err.message}")
+        if trashed_paths:
+            self.undo_stack.append({"kind": "trash", "orig_paths": trashed_paths})
         pane.refresh()
 
     def _delete_permanently(self, pane: FilePane, entries: list[dict[str, Any]]) -> None:
@@ -2411,11 +2825,20 @@ class FlowMintFilesWindow(Gtk.Window):
             menu.append(Gtk.SeparatorMenuItem())
             add_item("Ubah Nama (F2)", lambda: self._rename_entry(pane, ent))
             add_item("Duplikat", lambda: self._duplicate_entry(pane, ent))
+            if ent.get("path"):
+                add_item("Buat Tautan (Symlink)", lambda: self._create_symlink(pane, ent))
             add_item("Salin Path", lambda: Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(ent["path"] or ent["uri"], -1))
 
         if entries:
             add_item("Potong (Ctrl+X)", lambda: self._copy_entries(entries, cut=True))
             add_item("Salin (Ctrl+C)", lambda: self._copy_entries(entries, cut=False))
+            cur_tab = self.current_tab()
+            if cur_tab and cur_tab.get("pane2"):
+                other_pane = cur_tab["pane2"] if pane == cur_tab["pane1"] else cur_tab["pane1"]
+                if other_pane.location.startswith(("file://", "sftp://", "smb://")):
+                    uris = [e["uri"] for e in entries]
+                    add_item("Salin ke Panel Sebelah", lambda: self.run_async_transfer(uris, other_pane.location, move=False))
+                    add_item("Pindah ke Panel Sebelah", lambda: self.run_async_transfer(uris, other_pane.location, move=True))
             add_item("Kompres ke ZIP...", lambda: self._compress_entries(pane, entries))
             add_item("Buang ke Sampah (Del)", lambda: self._trash_entries(pane, entries))
             add_item("Hapus Permanen (Shift+Del)", lambda: self._delete_permanently(pane, entries))
@@ -2445,11 +2868,81 @@ class FlowMintFilesWindow(Gtk.Window):
                 add_item("Pilih Semua (Ctrl+A)", lambda: pane.select_all())
                 local_p = Gio.File.new_for_uri(pane.location).get_path()
                 add_item("Buka di Terminal", lambda: self._open_terminal(local_p))
+            sort_mi = Gtk.MenuItem(label="Urutkan Berdasarkan")
+            sort_sub = Gtk.Menu()
+            for lbl_s, skey in (("Nama", "name"), ("Ukuran", "size"), ("Tipe", "mime"), ("Tanggal Diubah", "mtime")):
+                si = Gtk.MenuItem(label=lbl_s)
+                si.connect("activate", lambda _w, k=skey: pane.set_sort(k))
+                sort_sub.append(si)
+            sort_mi.set_submenu(sort_sub)
+            menu.append(sort_mi)
             add_item("Tampilkan Berkas Tersembunyi (Ctrl+H)", lambda: self._toggle_hidden())
             add_item("Segarkan (F5)", lambda: pane.refresh())
 
         menu.show_all()
         menu.popup_at_pointer(event)
+
+
+FILE_MANAGER1_XML = """
+<node>
+  <interface name="org.freedesktop.FileManager1">
+    <method name="ShowFolders">
+      <arg type="as" name="URIs" direction="in"/>
+      <arg type="s" name="StartupId" direction="in"/>
+    </method>
+    <method name="ShowItems">
+      <arg type="as" name="URIs" direction="in"/>
+      <arg type="s" name="StartupId" direction="in"/>
+    </method>
+    <method name="ShowItemProperties">
+      <arg type="as" name="URIs" direction="in"/>
+      <arg type="s" name="StartupId" direction="in"/>
+    </method>
+  </interface>
+</node>
+"""
+
+
+def register_file_manager_dbus(win: FlowMintFilesWindow) -> int:
+    node_info = Gio.DBusNodeInfo.new_for_xml(FILE_MANAGER1_XML)
+    iface_info = node_info.lookup_interface("org.freedesktop.FileManager1")
+
+    def on_method(_conn: Gio.DBusConnection, _sender: str, _obj_path: str, _iface: str, method: str, params: GLib.Variant, inv: Gio.DBusMethodInvocation) -> None:
+        uris, _startup_id = params.unpack()
+        if method == "ShowFolders":
+            for u in uris:
+                win.add_tab(u)
+            win.present()
+        elif method == "ShowItems":
+            for u in uris:
+                parent = Gio.File.new_for_uri(u).get_parent()
+                win.add_tab(parent.get_uri() if parent else u)
+            win.present()
+        elif method == "ShowItemProperties" and uris:
+            gf = Gio.File.new_for_uri(uris[0])
+            try:
+                info = gf.query_info(
+                    "standard::name,standard::display-name,standard::type,standard::size,standard::icon,standard::content-type,time::modified",
+                    Gio.FileQueryInfoFlags.NONE,
+                    None,
+                )
+                win._show_properties(_info_to_entry(gf, info, load_tags()))
+            except GLib.Error:
+                pass
+            win.present()
+        inv.return_value(None)
+
+    def on_bus_acquired(conn: Gio.DBusConnection, _name: str) -> None:
+        conn.register_object("/org/freedesktop/FileManager1", iface_info, on_method, None, None)
+
+    return Gio.bus_own_name(
+        Gio.BusType.SESSION,
+        "org.freedesktop.FileManager1",
+        Gio.BusNameOwnerFlags.NONE,
+        on_bus_acquired,
+        None,
+        None,
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -2463,8 +2956,11 @@ def main(argv: list[str] | None = None) -> int:
         elif "://" in args[0]:
             initial = args[0]
     win = FlowMintFilesWindow(initial)
+    dbus_owner_id = register_file_manager_dbus(win)
     win.connect("destroy", Gtk.main_quit)
     Gtk.main()
+    if dbus_owner_id:
+        Gio.bus_unown_name(dbus_owner_id)
     return 0
 
 
