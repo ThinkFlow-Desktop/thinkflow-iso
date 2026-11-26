@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Idempotent installer for FlowMint Phase 1 (F1 Desktop Liquid Glass + F5 Lock screen + F2 Start Menu).
+# Idempotent installer for FlowMint Phase 1 (F1 Desktop Liquid Glass + F5 Lock screen + F2 Start Menu + Extensions + Sound/Cursor/Icon themes).
 
 set -euo pipefail
 
@@ -28,11 +28,36 @@ rm -rf "${HOME}/.themes/FlowMint-Dark" "${HOME}/.themes/FlowMint-Light"
 cp -r "${REPO_ROOT}/shell/theme-glass/FlowMint-Dark" "${HOME}/.themes/FlowMint-Dark"
 cp -r "${REPO_ROOT}/shell/theme-glass/FlowMint-Light" "${HOME}/.themes/FlowMint-Light"
 
-# 3. Install FlowMint 3-column Start Menu applet & swap menu@cinnamon.org in-place
+# 3. Install FlowMint Cinnamon extensions (GPU 4-corner rounding, 5s notification bar, lyrics capsule)
+EXT_BASE="${HOME}/.local/share/cinnamon/extensions"
+mkdir -p "$EXT_BASE"
+
+rm -rf "${EXT_BASE}/flowmint-corners@flowmint" "${EXT_BASE}/flowmint-notif@flowmint" "${EXT_BASE}/flowmint-lyrics@flowmint"
+cp -r "${REPO_ROOT}/shell/rounded-corners/flowmint-corners@flowmint" "${EXT_BASE}/flowmint-corners@flowmint"
+cp -r "${REPO_ROOT}/shell/notifications/flowmint-notif@flowmint" "${EXT_BASE}/flowmint-notif@flowmint"
+mkdir -p "${EXT_BASE}/flowmint-lyrics@flowmint"
+cp -r "${REPO_ROOT}/desktop/lyrics/extension/"* "${EXT_BASE}/flowmint-lyrics@flowmint/"
+
+# 4. Build & install FlowMint sound theme, cursor theme, and dark/light icon themes
+python3 "${REPO_ROOT}/shell/sounds/build-sound-theme.py" "${HOME}/.local/share/sounds/FlowMint"
+python3 "${REPO_ROOT}/shell/icons/build_icons.py" "${HOME}/.local/share/icons/FlowMint"
+python3 "${REPO_ROOT}/shell/icons/build-light-icons.py" "${HOME}/.local/share/icons/FlowMint-Light"
+if command -v xcursorgen >/dev/null 2>&1; then
+    python3 "${REPO_ROOT}/shell/cursors/build-cursor-theme.py" "${HOME}/.local/share/icons/FlowMint-Cursors"
+    gsettings set org.cinnamon.desktop.interface cursor-theme "'FlowMint-Cursors'"
+fi
+gsettings set org.cinnamon.desktop.sound theme-name "'FlowMint'"
+gsettings set org.cinnamon.desktop.sound event-sounds true
+
+# 5. Install FlowMint 3-column Start Menu applet & FlowSuite category definition
 APPLET_DIR="${HOME}/.local/share/cinnamon/applets/flowmint-menu@flowmint"
-mkdir -p "${HOME}/.local/share/cinnamon/applets"
+mkdir -p "${HOME}/.local/share/cinnamon/applets" \
+         "${HOME}/.config/menus/applications-merged" \
+         "${HOME}/.local/share/desktop-directories"
 rm -rf "$APPLET_DIR"
 cp -r "${REPO_ROOT}/shell/start-menu/flowmint-menu@flowmint" "$APPLET_DIR"
+cp "${REPO_ROOT}/assets/menus/flowsuite.menu" "${HOME}/.config/menus/applications-merged/flowsuite.menu"
+cp "${REPO_ROOT}/assets/menus/flowsuite.directory" "${HOME}/.local/share/desktop-directories/flowsuite.directory"
 
 python3 - <<'PY'
 import ast, subprocess
@@ -56,25 +81,34 @@ if not any("flowmint-menu@flowmint" in a for a in applets):
     subprocess.run(["gsettings", "set", "org.cinnamon", "enabled-applets", formatted], check=False)
 PY
 
-# 4. Install flowmint-mode CLI & one-click desktop launchers
+# 6. Install flowmint-mode, flowmint-eco, flowmint-desktop & one-click desktop launchers
 mkdir -p "${HOME}/.local/bin" "${HOME}/.local/share/applications"
-cp "${REPO_ROOT}/scripts/flowmint-mode" "${HOME}/.local/bin/flowmint-mode"
-chmod +x "${HOME}/.local/bin/flowmint-mode"
+cp -f "${REPO_ROOT}/scripts/flowmint-mode" "${HOME}/.local/bin/flowmint-mode"
+cp -f "${REPO_ROOT}/desktop/flowmint-eco" "${HOME}/.local/bin/flowmint-eco"
+cp -f "${REPO_ROOT}/desktop/flowmint-desktop" "${HOME}/.local/bin/flowmint-desktop"
+ln -sfn "${REPO_ROOT}/desktop/lyrics/flowmint_lyrics.py" "${HOME}/.local/bin/flowmint-lyrics"
+chmod +x "${HOME}/.local/bin/flowmint-mode" \
+         "${HOME}/.local/bin/flowmint-eco" \
+         "${HOME}/.local/bin/flowmint-desktop" \
+         "${REPO_ROOT}/desktop/lyrics/flowmint_lyrics.py"
 
 for desktop in flowmint-toggle-theme.desktop flowmint-toggle-saver.desktop; do
     sed "s|Exec=flowmint-mode|Exec=${HOME}/.local/bin/flowmint-mode|g" \
         "${REPO_ROOT}/assets/desktop/${desktop}" > "${HOME}/.local/share/applications/${desktop}"
+    if ! grep -q "^NoDisplay=" "${HOME}/.local/share/applications/${desktop}"; then
+        echo "NoDisplay=true" >> "${HOME}/.local/share/applications/${desktop}"
+    fi
 done
 
-# 5. Apply panel layout, dark glass theme, and clean lock screen
+# 7. Apply panel layout, dark glass theme, and clean lock screen
 bash "${REPO_ROOT}/shell/layout/apply-layout.sh"
 "${HOME}/.local/bin/flowmint-mode" dark
 bash "${REPO_ROOT}/shell/lockscreen/apply-lockscreen.sh"
 
-# 6. Optional: apply original FlowMint wallpaper (keeps user's personal wallpaper by default)
+# 8. Optional: apply original FlowMint wallpaper (keeps user's personal wallpaper by default)
 if [[ "$APPLY_WALLPAPER" -eq 1 ]]; then
     WALLPAPER_URI="file://${REPO_ROOT}/assets/wallpapers/flowmint-carbon-red.svg"
     gsettings set org.cinnamon.desktop.background picture-uri "$WALLPAPER_URI"
 fi
 
-echo "FlowMint Fase 1 (+ Start Menu 3-kolom) berhasil dipasang."
+echo "FlowMint Fase 1 (+ Start Menu 3-kolom, Sudut Membulat GPU, Suara, Kursor & Ikon) berhasil dipasang."

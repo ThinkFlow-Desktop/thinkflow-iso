@@ -63,6 +63,8 @@ class TestDesktopLook(unittest.TestCase):
         source = b"[Desktop Entry]\nName=Old Conky\nExec=conky\n"
         self.assertIn(b"Hidden=true", installer._hidden_desktop_entry(source))
         self.assertEqual(eco._format_extensions(["one", "two"]), "['one', 'two']")
+        self.assertIn("BlurCinnamon@klangman", eco.GPU_EXTENSION_UUIDS)
+        self.assertIn("flowmint-corners@flowmint", eco.GPU_EXTENSION_UUIDS)
 
     def test_uninstaller_does_not_run_untrusted_saved_process_arguments(self):
         with mock.patch.object(installer.shutil, "which", return_value="/usr/bin/conky"):

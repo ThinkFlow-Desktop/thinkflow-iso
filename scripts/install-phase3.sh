@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Idempotent installer for FlowMint Phase 3 (F6 Task Manager, F7 Settings, F8 Files).
+# Idempotent installer for FlowMint Phase 3 (F6 Task Manager, F7 Settings; F8 Files uses Nemo as default).
 
 set -euo pipefail
 
@@ -50,8 +50,12 @@ with_slot = "[" + ", ".join(f"'{i}'" for i in items) + "]"
 subprocess.run(["gsettings", "set", "org.cinnamon.desktop.keybindings", "custom-list", with_slot], check=False)
 PY
 
+if command -v xdg-mime >/dev/null 2>&1; then
+    xdg-mime default nemo.desktop inode/directory
+fi
+
 if command -v update-desktop-database >/dev/null 2>&1; then
     update-desktop-database "${HOME}/.local/share/applications" || true
 fi
 
-echo "FlowMint Fase 3 (Task Manager + Ctrl+Shift+Esc, Settings, Files) berhasil dipasang."
+echo "FlowMint Fase 3 (Task Manager + Ctrl+Shift+Esc, Settings, Nemo default) berhasil dipasang."

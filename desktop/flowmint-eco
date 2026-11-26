@@ -11,6 +11,8 @@ import sys
 
 
 BLUR_UUID = "BlurCinnamon@klangman"
+CORNERS_UUID = "flowmint-corners@flowmint"
+GPU_EXTENSION_UUIDS = (BLUR_UUID, CORNERS_UUID)
 CONFIG_HOME = pathlib.Path(os.environ.get("XDG_CONFIG_HOME", pathlib.Path.home() / ".config"))
 STATE_FILE = CONFIG_HOME / "flowmint" / "eco-state.json"
 DESKTOP_COMMAND = pathlib.Path.home() / ".local" / "bin" / "flowmint-desktop"
@@ -56,21 +58,22 @@ def _save_state(state: dict[str, object]) -> None:
 
 def set_eco(enabled: bool) -> None:
     if enabled:
-        try:
-            state = json.loads(STATE_FILE.read_text(encoding="utf-8"))
-        except FileNotFoundError:
-            extensions = _extensions()
-            state = {
-                "blur_enabled": BLUR_UUID in extensions,
-                "desktop_effects": _get("org.cinnamon", "desktop-effects") == "true",
-            }
-            _save_state(state)
-        except json.JSONDecodeError as error:
-            raise RuntimeError(f"Status Mode Hemat rusak: {STATE_FILE}") from error
-        if not isinstance(state, dict) or not isinstance(state.get("blur_enabled"), bool) or not isinstance(
-            state.get("desktop_effects"), bool
-        ):
-            raise RuntimeError(f"Status Mode Hemat tidak valid: {STATE_FILE}")
+        extensions = _extensions()
+        state: dict[str, object] = {
+            "blur_enabled": BLUR_UUID in extensions,
+            "corners_enabled": CORNERS_UUID in extensions,
+            "desktop_effects": _get("org.cinnamon", "desktop-effects") == "true",
+        }
+        if STATE_FILE.exists():
+            try:
+                prev = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+                if isinstance(prev, dict):
+                    state["blur_enabled"] = bool(prev.get("blur_enabled") or state["blur_enabled"])
+                    state["corners_enabled"] = bool(prev.get("corners_enabled", True) or state["corners_enabled"])
+                    state["desktop_effects"] = bool(prev.get("desktop_effects") or state["desktop_effects"])
+            except (OSError, json.JSONDecodeError):
+                pass
+        _save_state(state)
         subprocess.run([str(DESKTOP_COMMAND), "stop"], check=True)
         if LYRICS_PID.exists():
             try:
@@ -79,7 +82,7 @@ def set_eco(enabled: bool) -> None:
                 pass
         if LYRICS_NOW.parent.exists():
             LYRICS_NOW.write_text('{"status":"none","title":"","artist":"","line":"","kind":"none","side":"right"}', encoding="utf-8")
-        extensions = [item for item in _extensions() if item != BLUR_UUID]
+        extensions = [item for item in _extensions() if item not in GPU_EXTENSION_UUIDS]
         _set("org.cinnamon", "enabled-extensions", _format_extensions(extensions))
         _set("org.cinnamon", "desktop-effects", "false")
         print("Mode hemat aktif.")
@@ -95,9 +98,11 @@ def set_eco(enabled: bool) -> None:
         state.get("desktop_effects"), bool
     ):
         raise RuntimeError(f"Status Mode Hemat tidak valid: {STATE_FILE}")
-    extensions = [item for item in _extensions() if item != BLUR_UUID]
+    extensions = [item for item in _extensions() if item not in GPU_EXTENSION_UUIDS]
     if state["blur_enabled"]:
         extensions.append(BLUR_UUID)
+    if state.get("corners_enabled", True):
+        extensions.append(CORNERS_UUID)
     _set("org.cinnamon", "enabled-extensions", _format_extensions(extensions))
     _set("org.cinnamon", "desktop-effects", "true" if state["desktop_effects"] else "false")
     subprocess.run([str(DESKTOP_COMMAND), "start"], check=True)

@@ -107,7 +107,7 @@ class TestPhase1(unittest.TestCase):
             text=True,
             check=True,
         )
-        self.assertIn("1:22", layout.stdout)
+        self.assertIn("1:30", layout.stdout)
         self.assertIn("2:26", layout.stdout)
 
         lock = subprocess.run(
@@ -118,6 +118,49 @@ class TestPhase1(unittest.TestCase):
         )
         self.assertIn("show-clock true", lock.stdout)
         self.assertIn("flowmint-lockscreen.css", lock.stdout)
+
+    def test_extensions_and_phase1_installer_integration(self):
+        for ext_rel in (
+            "shell/rounded-corners/flowmint-corners@flowmint",
+            "shell/notifications/flowmint-notif@flowmint",
+            "desktop/lyrics/extension",
+        ):
+            ext_dir = REPO_ROOT / ext_rel
+            meta = json.loads((ext_dir / "metadata.json").read_text(encoding="utf-8"))
+            self.assertIn("uuid", meta)
+            self.assertTrue(meta.get("url"), f"Missing non-empty url in {ext_rel}/metadata.json")
+            self.assertTrue((ext_dir / "extension.js").is_file())
+
+        notif_js = (
+            REPO_ROOT / "shell/notifications/flowmint-notif@flowmint/extension.js"
+        ).read_text(encoding="utf-8")
+        self.assertIn("_bannerBox.add_actor", notif_js)
+        self.assertNotIn("actor.add_child", notif_js)
+
+        install_sh = (REPO_ROOT / "scripts/install-phase1.sh").read_text(encoding="utf-8")
+        rollback_sh = (REPO_ROOT / "scripts/rollback-phase1.sh").read_text(encoding="utf-8")
+        for item in (
+            "flowmint-corners@flowmint",
+            "flowmint-notif@flowmint",
+            "flowmint-lyrics@flowmint",
+            "build-sound-theme.py",
+            "build-cursor-theme.py",
+            "build-light-icons.py",
+            "build_icons.py",
+            "flowsuite.menu",
+            "flowsuite.directory",
+        ):
+            self.assertIn(item, install_sh, f"{item} missing from install-phase1.sh")
+        for item in (
+            "flowmint-corners@flowmint",
+            "flowmint-notif@flowmint",
+            "flowmint-lyrics@flowmint",
+            "sounds/FlowMint",
+            "icons/FlowMint-Light",
+            "icons/FlowMint-Cursors",
+            "flowsuite.menu",
+        ):
+            self.assertIn(item, rollback_sh, f"{item} missing from rollback-phase1.sh")
 
 
 if __name__ == "__main__":

@@ -9,6 +9,8 @@ import subprocess
 import sys
 
 BLUR_UUID = "BlurCinnamon@klangman"
+CORNERS_UUID = "flowmint-corners@flowmint"
+GPU_EXTENSION_UUIDS = (BLUR_UUID, CORNERS_UUID)
 ECO_BIN = pathlib.Path.home() / ".local/bin/flowmint-eco"
 
 
@@ -98,12 +100,13 @@ def set_saver_mode(enabled: bool, dry_run: bool = False) -> None:
         return
     exts = parse_gsettings_list(gsettings_get("org.cinnamon", "enabled-extensions"))
     if enabled:
-        exts = [e for e in exts if e != BLUR_UUID]
+        exts = [e for e in exts if e not in GPU_EXTENSION_UUIDS]
         gsettings_set("org.cinnamon", "enabled-extensions", format_gsettings_list(exts), dry_run)
         gsettings_set("org.cinnamon", "desktop-effects", "false", dry_run)
     else:
-        if BLUR_UUID not in exts:
-            exts.append(BLUR_UUID)
+        for uuid in GPU_EXTENSION_UUIDS:
+            if uuid not in exts:
+                exts.append(uuid)
         gsettings_set("org.cinnamon", "enabled-extensions", format_gsettings_list(exts), dry_run)
         gsettings_set("org.cinnamon", "desktop-effects", "true", dry_run)
 
@@ -111,7 +114,7 @@ def set_saver_mode(enabled: bool, dry_run: bool = False) -> None:
 def is_saver_enabled() -> bool:
     exts = parse_gsettings_list(gsettings_get("org.cinnamon", "enabled-extensions"))
     effects = gsettings_get("org.cinnamon", "desktop-effects")
-    return (BLUR_UUID not in exts) and (effects == "false")
+    return (BLUR_UUID not in exts) and (CORNERS_UUID not in exts) and (effects == "false")
 
 
 def print_status() -> None:

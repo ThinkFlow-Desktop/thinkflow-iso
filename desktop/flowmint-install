@@ -23,6 +23,9 @@ CONFIG_DIR = CONFIG_HOME / "flowmint" / "desktop"
 BIN_DIR = HOME / ".local/bin"
 STATE_FILE = CONFIG_HOME / "flowmint" / "desktop-install.json"
 BLUR_UUID = "BlurCinnamon@klangman"
+CORNERS_UUID = "flowmint-corners@flowmint"
+NOTIF_UUID = "flowmint-notif@flowmint"
+LYRICS_UUID = "flowmint-lyrics@flowmint"
 WORKSPACE_UUID = "workspace-switcher@cinnamon.org"
 WORKSPACE_ID = "22"
 OLD_CONKY_CONFIGS = (
@@ -307,6 +310,33 @@ def _install() -> None:
             ROOT / "shell/theme-glass/FlowMint-Dark/cinnamon" / name,
             HOME / ".themes/FlowMint-Dark/cinnamon" / name,
         )
+        _install_file(
+            state,
+            ROOT / "shell/theme-glass/FlowMint-Light/cinnamon" / name,
+            HOME / ".themes/FlowMint-Light/cinnamon" / name,
+        )
+    _install_file(
+        state,
+        ROOT / "shell/theme-glass/FlowMint-Light/cinnamon/cinnamon.css",
+        HOME / ".themes/FlowMint-Light/cinnamon/cinnamon.css",
+    )
+    for name in ("extension.js", "metadata.json"):
+        _install_file(
+            state,
+            ROOT / "shell/rounded-corners/flowmint-corners@flowmint" / name,
+            DATA_HOME / "cinnamon/extensions/flowmint-corners@flowmint" / name,
+        )
+        _install_file(
+            state,
+            ROOT / "shell/notifications/flowmint-notif@flowmint" / name,
+            DATA_HOME / "cinnamon/extensions/flowmint-notif@flowmint" / name,
+        )
+    for name in ("extension.js", "metadata.json", "stylesheet.css"):
+        _install_file(
+            state,
+            ROOT / "desktop/lyrics/extension" / name,
+            DATA_HOME / "cinnamon/extensions/flowmint-lyrics@flowmint" / name,
+        )
     _write_managed(
         state,
         CONFIG_HOME / "cinnamon/spices/workspace-switcher@cinnamon.org/22.json",
@@ -328,12 +358,13 @@ def _install() -> None:
     ).encode()
     _write_managed(state, CONFIG_HOME / "autostart/flowmint-desktop.desktop", autostart)
 
-    _append_list_setting(
-        state,
-        "org.cinnamon",
-        "enabled-extensions",
-        BLUR_UUID,
-    )
+    for ext_uuid in (BLUR_UUID, CORNERS_UUID, NOTIF_UUID, LYRICS_UUID):
+        _append_list_setting(
+            state,
+            "org.cinnamon",
+            "enabled-extensions",
+            ext_uuid,
+        )
     _append_list_setting(
         state,
         "org.cinnamon",
@@ -341,9 +372,9 @@ def _install() -> None:
         f"panel2:right:9:{WORKSPACE_UUID}:{WORKSPACE_ID}",
     )
     heights = _list_value(_gget("org.cinnamon", "panels-height"))
-    heights = [value if not value.startswith("1:") else "1:54" for value in heights]
+    heights = [value if not value.startswith("1:") else "1:30" for value in heights]
     if not any(value.startswith("1:") for value in heights):
-        heights.append("1:54")
+        heights.append("1:30")
     _change_setting(state, "org.cinnamon", "panels-height", repr(heights))
     _change_setting(state, "org.cinnamon", "desktop-effects", "true")
     for schema, key, value in (
