@@ -116,9 +116,13 @@ bash "${REPO_ROOT}/shell/layout/apply-layout.sh"
 "${HOME}/.local/bin/flowmint-mode" dark
 bash "${REPO_ROOT}/shell/lockscreen/apply-lockscreen.sh"
 
-# 8. Install FlowMint wallpapers & optionally apply default wallpaper
-mkdir -p "${HOME}/.local/share/backgrounds/FlowMint"
+# 8. Install FlowMint wallpapers & register in Cinnamon Backgrounds chooser
+mkdir -p "${HOME}/.local/share/backgrounds/FlowMint" "${HOME}/.config/cinnamon/backgrounds"
 cp -f "${REPO_ROOT}/assets/wallpapers/"flowmint-*.jpg "${HOME}/.local/share/backgrounds/FlowMint/"
+USER_BG_LIST="${HOME}/.config/cinnamon/backgrounds/user-folders.lst"
+if [[ ! -f "$USER_BG_LIST" ]] || ! grep -qxF "${HOME}/.local/share/backgrounds/FlowMint" "$USER_BG_LIST"; then
+    echo "${HOME}/.local/share/backgrounds/FlowMint" >> "$USER_BG_LIST"
+fi
 if [[ "$APPLY_WALLPAPER" -eq 1 ]]; then
     WALLPAPER_URI="file://${HOME}/.local/share/backgrounds/FlowMint/flowmint-default-1366x768.jpg"
     gsettings set org.cinnamon.desktop.background picture-uri "$WALLPAPER_URI"
