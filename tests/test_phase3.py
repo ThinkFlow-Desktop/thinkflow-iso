@@ -64,6 +64,22 @@ class TestPhase3(unittest.TestCase):
                 tm.control_user_service("-bad.service", "start")
             run.assert_called_once()
 
+        tree_rows = tm.build_process_tree_rows([
+            {"pid": 10, "ppid": 1, "name": "parent", "cpu": 1.0, "rss_mib": 10.0, "stat": "S", "nice": 0, "user": "u", "args": "parent"},
+            {"pid": 20, "ppid": 10, "name": "child", "cpu": 0.5, "rss_mib": 5.0, "stat": "S", "nice": 0, "user": "u", "args": "child"},
+        ])
+        self.assertEqual([r[1] for r in tree_rows], ["parent", "├─ child"])
+
+        ports = tm.parse_ss_ports('Netid State Recv-Q Send-Q Local Address:Port Peer Address:Port Process\ntcp LISTEN 0 128 127.0.0.1:8080 0.0.0.0:* users:(("python3",pid=1234,fd=3))')
+        self.assertEqual(ports, [("tcp", "127.0.0.1:8080", 1234, "python3")])
+
+        decs = tm.evaluate_policies(
+            [{"pid": 99, "name": "chrome", "args": "chrome", "nice": 0}],
+            [{"enabled": True, "pattern": "chrome", "nice": 10, "affinity": "0,1"}],
+            dry_run=True,
+        )
+        self.assertEqual(decs, [{"pid": 99, "name": "chrome", "mode": "dry-run", "action": "nice=10, cores=0,1"}])
+
     def test_settings_backend(self):
         st = load_module("flowmint_settings", REPO_ROOT / "apps/settings/flowmint_settings.py")
         info = st.collect_system_info()

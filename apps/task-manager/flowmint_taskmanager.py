@@ -3,14 +3,20 @@
 """FlowMint F6 Task Manager — Windows 11-inspired layout in pure GTK3 + Cairo."""
 
 from collections import deque
+import json
 import os
 import pathlib
 import platform
+import re
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
+
+POLICY_FILE = pathlib.Path(os.environ.get("XDG_CONFIG_HOME", pathlib.Path.home() / ".config")) / "flowmint/taskmanager-policies.json"
 
 
 def read_cpu_times() -> tuple[int, int]:
@@ -132,6 +138,183 @@ def list_processes() -> list[tuple[int, str, float, float, str, str, str]]:
     return rows
 
 
+def list_process_records() -> list[dict]:
+    """Return rich process dicts including ppid and nice for tree/governor views."""
+    res = subprocess.run(
+        ["ps", "-eo", "pid=,ppid=,comm=,%cpu=,rss=,stat=,ni=,user=,args=", "--sort=-%cpu"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    items: list[dict] = []
+    for line in res.stdout.splitlines():
+        parts = line.strip().split(None, 8)
+        if len(parts) < 8:
+            continue
+        try:
+            items.append({
+                "pid": int(parts[0]),
+                "ppid": int(parts[1]),
+                "name": parts[2],
+                "cpu": float(parts[3].replace(",", ".")),
+                "rss_mib": round(int(parts[4]) / 1024.0, 1),
+                "stat": parts[5],
+                "nice": int(parts[6]) if parts[6].lstrip("-").isdigit() else 0,
+                "user": parts[7],
+                "args": parts[8] if len(parts) > 8 else parts[2],
+            })
+        except ValueError:
+            continue
+    return items
+
+
+def build_process_tree_rows(records: list[dict]) -> list[tuple[int, str, float, float, str, str, str]]:
+    """Order process records as an indented hierarchy for tree display."""
+    by_pid = {r["pid"]: r for r in records}
+    children: dict[int, list[dict]] = {}
+    roots: list[dict] = []
+    for r in records:
+        if r["ppid"] in by_pid and r["ppid"] != r["pid"]:
+            children.setdefault(r["ppid"], []).append(r)
+        else:
+            roots.append(r)
+
+    ordered: list[tuple[int, str, float, float, str, str, str]] = []
+
+    def walk(node: dict, depth: int) -> None:
+        prefix = ("  " * max(0, depth - 1) + "├─ ") if depth > 0 else ""
+        ordered.append((
+            node["pid"],
+            f"{prefix}{node['name']}",
+            node["cpu"],
+            node["rss_mib"],
+            node["stat"],
+            node["user"],
+            node["args"],
+        ))
+        for ch in children.get(node["pid"], []):
+            walk(ch, depth + 1)
+
+    for rt in roots:
+        walk(rt, 0)
+    return ordered
+
+
+def parse_ss_ports(output: str) -> list[tuple[str, str, int, str]]:
+    """Parse `ss -tulnp` output into (proto, local_addr, pid, proc_name)."""
+    ports: list[tuple[str, str, int, str]] = []
+    for line in output.splitlines()[1:]:
+        cols = line.split()
+        if len(cols) < 5:
+            continue
+        proto = cols[0]
+        local_addr = cols[4]
+        rest = " ".join(cols[5:])
+        m = re.search(r'"([^"]+)",pid=(\d+)', rest)
+        proc_name = m.group(1) if m else "—"
+        pid = int(m.group(2)) if m else 0
+        ports.append((proto, local_addr, pid, proc_name))
+    return ports
+
+
+def list_open_ports() -> list[tuple[str, str, int, str]]:
+    if not shutil.which("ss"):
+        return []
+    res = subprocess.run(["ss", "-tulnp"], capture_output=True, text=True, check=False)
+    return parse_ss_ports(res.stdout)
+
+
+def read_cpu_temperature() -> float | None:
+    """Return highest CPU/package thermal zone temperature in Celsius, or None."""
+    temps: list[float] = []
+    for z in sorted(pathlib.Path("/sys/class/thermal").glob("thermal_zone*/temp")):
+        try:
+            val = int(z.read_text(encoding="utf-8").strip())
+            if val > 1000:
+                temps.append(val / 1000.0)
+        except (OSError, ValueError):
+            continue
+    return max(temps) if temps else None
+
+
+def load_policies(path: pathlib.Path = POLICY_FILE) -> list[dict]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, list) else []
+    except (OSError, json.JSONDecodeError):
+        return []
+
+
+def save_policies(policies: list[dict], path: pathlib.Path = POLICY_FILE) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(policies, indent=2), encoding="utf-8")
+    tmp.replace(path)
+
+
+def set_process_priority(pid: int, nice: int) -> None:
+    os.setpriority(os.PRIO_PROCESS, pid, max(-20, min(19, int(nice))))
+
+
+def set_process_affinity(pid: int, cpus: list[int]) -> None:
+    if cpus:
+        os.sched_setaffinity(pid, set(cpus))
+
+
+def toggle_freeze_process(pid: int, freeze: bool) -> None:
+    os.kill(pid, signal.SIGSTOP if freeze else signal.SIGCONT)
+
+
+def evaluate_policies(records: list[dict], policies: list[dict], dry_run: bool = True) -> list[dict]:
+    """Evaluate (and optionally enforce) RustWTM-style process policies."""
+    decisions: list[dict] = []
+    for pol in policies:
+        if not pol.get("enabled", True):
+            continue
+        pattern = str(pol.get("pattern", "")).strip().lower()
+        if not pattern:
+            continue
+        target_nice = pol.get("nice")
+        affinity_raw = str(pol.get("affinity", "")).strip()
+        cpus = [int(x) for x in affinity_raw.split(",") if x.strip().isdigit()] if affinity_raw else []
+        for rec in records:
+            if pattern not in rec["name"].lower() and pattern not in rec["args"].lower():
+                continue
+            pid = rec["pid"]
+            actions: list[str] = []
+            if target_nice is not None and rec.get("nice") != int(target_nice):
+                actions.append(f"nice={int(target_nice)}")
+                if not dry_run:
+                    try:
+                        set_process_priority(pid, int(target_nice))
+                    except (PermissionError, ProcessLookupError, OSError):
+                        pass
+            if cpus:
+                actions.append(f"cores={','.join(str(c) for c in cpus)}")
+                if not dry_run:
+                    try:
+                        set_process_affinity(pid, cpus)
+                    except (PermissionError, ProcessLookupError, OSError):
+                        pass
+            if actions:
+                decisions.append({
+                    "pid": pid,
+                    "name": rec["name"],
+                    "mode": "dry-run" if dry_run else "applied",
+                    "action": ", ".join(actions),
+                })
+    return decisions
+
+
+def find_pid_by_x11_click() -> int | None:
+    """Wait for user click on an X11 window via xprop and return its _NET_WM_PID."""
+    if not shutil.which("xprop"):
+        return None
+    res = subprocess.run(["xprop", "_NET_WM_PID"], capture_output=True, text=True, check=False)
+    m = re.search(r"_NET_WM_PID\(CARDINAL\)\s*=\s*(\d+)", res.stdout)
+    return int(m.group(1)) if m else None
+
+
 def read_process_cpu_seconds(pid: int) -> float | None:
     """Read cumulative user+system CPU time for one process from procfs."""
     try:
@@ -251,8 +434,12 @@ def run_gui() -> int:
     from gi.repository import Gdk, GLib, Gtk
 
     CSS = b"""
+    window.tm-win {
+        background-color: #09090B;
+        color: #F2F2F5;
+    }
     .tm-nav {
-        background-color: rgba(255, 255, 255, 0.03);
+        background-color: #0D0D11;
         padding: 8px 6px;
     }
     .tm-nav-btn {
@@ -306,14 +493,35 @@ def run_gui() -> int:
             self._color = color
             self._max_val = max_val
             self._mini = mini
+            self._spike_notes: deque | None = None
             self.set_size_request(62 if mini else 360, 34 if mini else 210)
             self.connect("draw", self._on_draw)
+            if not mini:
+                self.set_has_tooltip(True)
+                self.connect("query-tooltip", self._on_query_tooltip)
 
-        def set_source(self, history: deque, color: tuple[float, float, float], max_val: float = 100.0):
+        def set_source(self, history: deque, color: tuple[float, float, float], max_val: float = 100.0, spike_notes: deque | None = None):
             self._history = history
             self._color = color
             self._max_val = max_val
+            self._spike_notes = spike_notes
             self.queue_draw()
+
+        def _on_query_tooltip(self, _w, x, _y, _kb, tooltip):
+            pts = list(self._history)
+            alloc = self.get_allocation()
+            if len(pts) < 2 or alloc.width <= 0:
+                return False
+            idx = max(0, min(len(pts) - 1, int(round((x / alloc.width) * (len(pts) - 1)))))
+            val = pts[idx]
+            note = ""
+            if self._spike_notes is not None:
+                notes = list(self._spike_notes)
+                if idx < len(notes) and notes[idx]:
+                    note = f"\nPuncak proses: {notes[idx]}"
+            unit = "%" if self._max_val == 100.0 else " KB/s"
+            tooltip.set_text(f"Nilai: {val:.1f}{unit}{note}")
+            return True
 
         def _on_draw(self, _widget, cr):
             alloc = self.get_allocation()
@@ -378,10 +586,12 @@ def run_gui() -> int:
 
     class Win11TaskManager(Gtk.Window):
         def __init__(self):
-            super().__init__(title="Task Manager")
-            self.set_default_size(1060, 680)
+            super().__init__(title="FlowMint Task Manager")
+            self.get_style_context().add_class("tm-win")
+            self.set_default_size(1100, 700)
             self.set_position(Gtk.WindowPosition.CENTER)
             self.set_icon_name("utilities-system-monitor")
+            self.connect("map-event", lambda *_: self._ensure_on_monitor())
 
             self._prev_cpu = read_cpu_times()
             self._prev_disk = read_disk_sectors()
@@ -393,20 +603,31 @@ def run_gui() -> int:
             self._hist_ram = deque([0.0] * 60, maxlen=60)
             self._hist_disk = deque([0.0] * 60, maxlen=60)
             self._hist_net = deque([0.0] * 60, maxlen=60)
+            self._hist_cpu_top = deque([""] * 60, maxlen=60)
+            self._hist_ram_top = deque([""] * 60, maxlen=60)
             self._session_cpu: dict[tuple[int, str], tuple[float, float]] = {}
             self._active_perf = "cpu"
             self._filter_text = ""
+            self._tree_mode = False
+            self._policies = load_policies()
+            self._gov_dry_run = True
+            self._gov_log: list[dict] = []
 
-            # HeaderBar (Windows 11 top bar with centered search + Run New Task + End Task)
+            # HeaderBar (OLED top bar with search + Bidik Jendela + Run New Task + End Task)
             hb = Gtk.HeaderBar()
             hb.set_show_close_button(True)
-            hb.set_title("Task Manager")
+            hb.set_title("FlowMint Task Manager")
 
             self._search = Gtk.SearchEntry()
             self._search.set_placeholder_text("Cari proses atau PID...")
-            self._search.set_size_request(290, -1)
+            self._search.set_size_request(260, -1)
             self._search.connect("search-changed", self._on_search_changed)
             hb.set_custom_title(self._search)
+
+            pick_btn = Gtk.Button(label="Bidik Jendela")
+            pick_btn.set_tooltip_text("Klik jendela di layar untuk menemukan prosesnya (ala Process Explorer / RustWTM)")
+            pick_btn.connect("clicked", self._on_pick_window)
+            hb.pack_start(pick_btn)
 
             run_btn = Gtk.Button(label="Jalankan tugas baru")
             run_btn.connect("clicked", self._on_run_new_task)
@@ -434,6 +655,8 @@ def run_gui() -> int:
             for page_id, icon_name, label in [
                 ("processes", "view-list-symbolic", "Proses"),
                 ("performance", "utilities-system-monitor-symbolic", "Performa"),
+                ("ports", "network-workgroup-symbolic", "Port Jaringan"),
+                ("governor", "preferences-system-time-symbolic", "Governor"),
                 ("history", "view-paged-symbolic", "Riwayat aplikasi"),
                 ("startup", "system-run-symbolic", "Aplikasi startup"),
                 ("users", "system-users-symbolic", "Pengguna"),
@@ -458,6 +681,8 @@ def run_gui() -> int:
 
             self._stack.add_named(self._build_processes_page(), "processes")
             self._stack.add_named(self._build_performance_page(), "performance")
+            self._stack.add_named(self._build_ports_page(), "ports")
+            self._stack.add_named(self._build_governor_page(), "governor")
             self._stack.add_named(self._build_history_page(), "history")
             self._stack.add_named(self._build_startup_page(), "startup")
             self._stack.add_named(self._build_users_page(), "users")
@@ -480,6 +705,10 @@ def run_gui() -> int:
                     ctx.remove_class("tm-nav-active")
             if page_id == "services":
                 self._refresh_services()
+            elif page_id == "ports":
+                self._refresh_ports()
+            elif page_id == "governor":
+                self._refresh_governor()
 
         def _build_processes_page(self) -> Gtk.Box:
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
@@ -491,6 +720,10 @@ def run_gui() -> int:
             self._sum_cnt = Gtk.Label(xalign=0)
             for lbl in (self._sum_cpu, self._sum_ram, self._sum_cnt):
                 summary.pack_start(lbl, False, False, 0)
+            tree_btn = Gtk.ToggleButton(label="Pohon Proses")
+            tree_btn.set_tooltip_text("Tampilkan hierarki induk-anak proses")
+            tree_btn.connect("toggled", lambda w: (setattr(self, "_tree_mode", w.get_active()), self._tick()))
+            summary.pack_end(tree_btn, False, False, 0)
             box.pack_start(summary, False, False, 0)
             box.pack_start(Gtk.Separator(), False, False, 0)
 
@@ -501,6 +734,7 @@ def run_gui() -> int:
             self._proc_sort = Gtk.TreeModelSort(model=self._proc_filter)
 
             self._proc_view = Gtk.TreeView(model=self._proc_sort)
+            self._proc_view.connect("button-press-event", self._on_proc_button_press)
             for title, idx, width in [
                 ("Nama", 1, 250),
                 ("Status", 4, 80),
@@ -522,6 +756,7 @@ def run_gui() -> int:
         def _build_details_page(self) -> Gtk.Box:
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
             self._detail_view = Gtk.TreeView(model=self._proc_sort)
+            self._detail_view.connect("button-press-event", self._on_proc_button_press)
             for title, idx, width in [
                 ("PID", 0, 70),
                 ("Nama", 1, 160),
@@ -612,15 +847,15 @@ def run_gui() -> int:
                 else:
                     ctx.remove_class("tm-perf-card-active")
             mapping = {
-                "cpu": (self._hist_cpu, (0.90, 0.12, 0.18), 100.0, "CPU", self._cpu_model),
-                "ram": (self._hist_ram, (0.58, 0.35, 0.92), 100.0, "Memori", "RAM Sistem"),
-                "disk": (self._hist_disk, (0.18, 0.72, 0.45), 0.0, "Disk", "Aktivitas Baca/Tulis (KB/s)"),
-                "net": (self._hist_net, (0.20, 0.62, 0.96), 0.0, "Jaringan", "Lalu Lintas Kirim/Terima (KB/s)"),
+                "cpu": (self._hist_cpu, (0.90, 0.12, 0.18), 100.0, "CPU", self._cpu_model, self._hist_cpu_top),
+                "ram": (self._hist_ram, (0.58, 0.35, 0.92), 100.0, "Memori", "RAM Sistem", self._hist_ram_top),
+                "disk": (self._hist_disk, (0.18, 0.72, 0.45), 0.0, "Disk", "Aktivitas Baca/Tulis (KB/s)", None),
+                "net": (self._hist_net, (0.20, 0.62, 0.96), 0.0, "Jaringan", "Lalu Lintas Kirim/Terima (KB/s)", None),
             }
-            hist, col, mx, title, hw = mapping[key]
+            hist, col, mx, title, hw, spikes = mapping[key]
             self._perf_title.set_markup(f"<span size='x-large' weight='bold'>{title}</span>")
             self._perf_hw.set_text(hw)
-            self._main_graph.set_source(hist, col, mx)
+            self._main_graph.set_source(hist, col, mx, spikes)
             self._update_perf_stats_text()
 
         def _build_startup_page(self) -> Gtk.Box:
@@ -723,6 +958,248 @@ def run_gui() -> int:
             box.pack_start(actions, False, False, 0)
             box.pack_start(Gtk.Label(label="Hanya layanan systemd milik pengguna yang dapat dikelola di sini.", xalign=0), False, False, 0)
             return box
+
+        def _build_ports_page(self) -> Gtk.Box:
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            box.set_border_width(12)
+            top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            top.pack_start(Gtk.Label(label="Port Jaringan Terbuka (TCP/UDP)", xalign=0), True, True, 0)
+            btn_ref = Gtk.Button(label="Segarkan")
+            btn_ref.connect("clicked", lambda *_: self._refresh_ports())
+            top.pack_end(btn_ref, False, False, 0)
+            box.pack_start(top, False, False, 0)
+
+            self._ports_store = Gtk.ListStore(str, str, int, str)
+            view = Gtk.TreeView(model=self._ports_store)
+            for title, idx, width in [("Protokol", 0, 80), ("Alamat & Port Lokal", 1, 260), ("PID", 2, 80), ("Proses", 3, 200)]:
+                col = Gtk.TreeViewColumn(title, Gtk.CellRendererText(), text=idx)
+                col.set_sort_column_id(idx)
+                col.set_min_width(width)
+                col.set_resizable(True)
+                view.append_column(col)
+            sw = Gtk.ScrolledWindow()
+            sw.add(view)
+            box.pack_start(sw, True, True, 0)
+            return box
+
+        def _refresh_ports(self) -> None:
+            self._ports_store.clear()
+            for proto, addr, pid, pname in list_open_ports():
+                self._ports_store.append([proto, addr, pid, pname])
+
+        def _build_governor_page(self) -> Gtk.Box:
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            box.set_border_width(12)
+
+            bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            chk_dry = Gtk.CheckButton(label="Mode Dry-Run (hanya pantau, tidak mengubah proses)")
+            chk_dry.set_active(self._gov_dry_run)
+            chk_dry.connect("toggled", lambda w: setattr(self, "_gov_dry_run", w.get_active()))
+            bar.pack_start(chk_dry, True, True, 0)
+
+            btn_add = Gtk.Button(label="Tambah Aturan")
+            btn_add.connect("clicked", lambda *_: self._add_policy_dialog())
+            btn_del = Gtk.Button(label="Hapus Aturan")
+            btn_del.connect("clicked", lambda *_: self._delete_selected_policy())
+            bar.pack_end(btn_del, False, False, 0)
+            bar.pack_end(btn_add, False, False, 0)
+            box.pack_start(bar, False, False, 0)
+
+            self._pol_store = Gtk.ListStore(bool, str, int, str)
+            self._pol_view = Gtk.TreeView(model=self._pol_store)
+            rtog = Gtk.CellRendererToggle()
+            rtog.connect("toggled", self._on_policy_toggled)
+            self._pol_view.append_column(Gtk.TreeViewColumn("Aktif", rtog, active=0))
+            for title, idx, w in [("Pola Nama/Perintah", 1, 220), ("Target Nice", 2, 100), ("Core CPU", 3, 120)]:
+                col = Gtk.TreeViewColumn(title, Gtk.CellRendererText(), text=idx)
+                col.set_min_width(w)
+                self._pol_view.append_column(col)
+            sw1 = Gtk.ScrolledWindow()
+            sw1.set_min_content_height(180)
+            sw1.add(self._pol_view)
+            box.pack_start(sw1, True, True, 0)
+
+            box.pack_start(Gtk.Label(label="Log Keputusan Governor:", xalign=0), False, False, 0)
+            self._gov_log_store = Gtk.ListStore(str, str, int, str)
+            log_view = Gtk.TreeView(model=self._gov_log_store)
+            for title, idx, w in [("Mode", 0, 90), ("Proses", 1, 180), ("PID", 2, 80), ("Tindakan", 3, 240)]:
+                log_view.append_column(Gtk.TreeViewColumn(title, Gtk.CellRendererText(), text=idx))
+            sw2 = Gtk.ScrolledWindow()
+            sw2.set_min_content_height(150)
+            sw2.add(log_view)
+            box.pack_start(sw2, True, True, 0)
+            return box
+
+        def _refresh_governor(self) -> None:
+            self._pol_store.clear()
+            for pol in self._policies:
+                self._pol_store.append([
+                    bool(pol.get("enabled", True)),
+                    str(pol.get("pattern", "")),
+                    int(pol.get("nice", 10)),
+                    str(pol.get("affinity", "")),
+                ])
+            self._gov_log_store.clear()
+            for dec in reversed(self._gov_log[-40:]):
+                self._gov_log_store.append([dec["mode"], dec["name"], dec["pid"], dec["action"]])
+
+        def _on_policy_toggled(self, _r, path_str: str) -> None:
+            idx = int(path_str)
+            if 0 <= idx < len(self._policies):
+                self._policies[idx]["enabled"] = not self._policies[idx].get("enabled", True)
+                save_policies(self._policies)
+                self._refresh_governor()
+
+        def _delete_selected_policy(self) -> None:
+            model, it = self._pol_view.get_selection().get_selected()
+            if it is None:
+                return
+            idx = model.get_path(it).get_indices()[0]
+            if 0 <= idx < len(self._policies):
+                self._policies.pop(idx)
+                save_policies(self._policies)
+                self._refresh_governor()
+
+        def _add_policy_dialog(self, default_pattern: str = "") -> None:
+            dlg = Gtk.Dialog(title="Tambah Aturan Governor", transient_for=self, flags=0)
+            dlg.add_buttons(Gtk.STOCK_CANCEL, Gtk.ResponseType.CANCEL, "Simpan", Gtk.ResponseType.OK)
+            box = dlg.get_content_area()
+            box.set_border_width(12)
+            box.set_spacing(8)
+            e_pat = Gtk.Entry()
+            e_pat.set_text(default_pattern)
+            e_pat.set_placeholder_text("contoh: chrome, code, ffmpeg")
+            e_nice = Gtk.SpinButton.new_with_range(-20, 19, 1)
+            e_nice.set_value(10)
+            e_aff = Gtk.Entry()
+            e_aff.set_placeholder_text("kosong = semua core, atau mis. 0,1")
+            for lbl_t, w in (("Nama / pola proses:", e_pat), ("Prioritas Nice (-20..19):", e_nice), ("Batasi Core CPU:", e_aff)):
+                box.pack_start(Gtk.Label(label=lbl_t, xalign=0), False, False, 0)
+                box.pack_start(w, False, False, 0)
+            dlg.show_all()
+            if dlg.run() == Gtk.ResponseType.OK:
+                pat = e_pat.get_text().strip()
+                if pat:
+                    self._policies.append({
+                        "enabled": True,
+                        "pattern": pat,
+                        "nice": int(e_nice.get_value()),
+                        "affinity": e_aff.get_text().strip(),
+                    })
+                    save_policies(self._policies)
+                    self._refresh_governor()
+            dlg.destroy()
+
+        def _ensure_on_monitor(self) -> None:
+            disp = Gdk.Display.get_default()
+            win = self.get_window()
+            if not disp or not win:
+                return
+            mon = disp.get_monitor_at_window(win)
+            if not mon:
+                return
+            wa = mon.get_workarea()
+            x, y = self.get_position()
+            w, h = self.get_size()
+            nx = max(wa.x, min(x, wa.x + max(0, wa.width - w)))
+            ny = max(wa.y, min(y, wa.y + max(0, wa.height - h)))
+            if (nx, ny) != (x, y):
+                self.move(nx, ny)
+
+        def _on_pick_window(self, _btn) -> None:
+            self.iconify()
+
+            def worker() -> None:
+                pid = find_pid_by_x11_click()
+
+                def done() -> bool:
+                    self.present()
+                    self._ensure_on_monitor()
+                    if pid:
+                        self._switch_page("processes")
+                        self._search.set_text(str(pid))
+                    return False
+
+                GLib.idle_add(done)
+
+            threading.Thread(target=worker, daemon=True).start()
+
+        def _on_proc_button_press(self, view: Gtk.TreeView, event: Gdk.EventButton) -> bool:
+            if event.button != 3:
+                return False
+            hit = view.get_path_at_pos(int(event.x), int(event.y))
+            if not hit:
+                return False
+            tp = hit[0]
+            sel = view.get_selection()
+            sel.select_path(tp)
+            model, it = sel.get_selected()
+            if it is None:
+                return False
+            pid, name, stat = int(model[it][0]), str(model[it][1]).lstrip("├─ "), str(model[it][4])
+
+            menu = Gtk.Menu()
+
+            def add_mi(label: str, cb):
+                mi = Gtk.MenuItem(label=label)
+                mi.connect("activate", lambda *_: cb())
+                menu.append(mi)
+
+            add_mi("Akhiri Tugas (SIGTERM)", lambda: self._kill_pid(pid, signal.SIGTERM))
+            add_mi("Paksa Hentikan (SIGKILL)", lambda: self._kill_pid(pid, signal.SIGKILL))
+            is_stopped = "T" in stat
+            add_mi(
+                "Lanjutkan Proses (SIGCONT)" if is_stopped else "Bekukan Sementara (SIGSTOP)",
+                lambda: self._safe_proc_op(lambda: toggle_freeze_process(pid, not is_stopped)),
+            )
+            menu.append(Gtk.SeparatorMenuItem())
+
+            prio_mi = Gtk.MenuItem(label="Atur Prioritas (Nice)")
+            prio_sub = Gtk.Menu()
+            for lbl_p, nv in (("Sangat Tinggi (-10)", -10), ("Tinggi (-5)", -5), ("Normal (0)", 0), ("Rendah (10)", 10), ("Sangat Rendah (19)", 19)):
+                pi = Gtk.MenuItem(label=lbl_p)
+                pi.connect("activate", lambda _w, v=nv: self._safe_proc_op(lambda: set_process_priority(pid, v)))
+                prio_sub.append(pi)
+            prio_mi.set_submenu(prio_sub)
+            menu.append(prio_mi)
+
+            ncpu = os.cpu_count() or 1
+            aff_mi = Gtk.MenuItem(label="Batas Core CPU (Affinity)")
+            aff_sub = Gtk.Menu()
+            ai_all = Gtk.MenuItem(label=f"Semua Core (0-{ncpu - 1})")
+            ai_all.connect("activate", lambda *_: self._safe_proc_op(lambda: set_process_affinity(pid, list(range(ncpu)))))
+            aff_sub.append(ai_all)
+            if ncpu >= 2:
+                ai_half = Gtk.MenuItem(label="Hanya Core 0-1 (Hemat)")
+                ai_half.connect("activate", lambda *_: self._safe_proc_op(lambda: set_process_affinity(pid, [0, 1])))
+                aff_sub.append(ai_half)
+            for c_idx in range(ncpu):
+                ci = Gtk.MenuItem(label=f"Hanya Core {c_idx}")
+                ci.connect("activate", lambda _w, c=c_idx: self._safe_proc_op(lambda: set_process_affinity(pid, [c])))
+                aff_sub.append(ci)
+            aff_mi.set_submenu(aff_sub)
+            menu.append(aff_mi)
+
+            menu.append(Gtk.SeparatorMenuItem())
+            add_mi("Tambah ke Aturan Governor...", lambda: (self._switch_page("governor"), self._add_policy_dialog(name)))
+            menu.show_all()
+            menu.popup_at_pointer(event)
+            return True
+
+        def _safe_proc_op(self, fn) -> None:
+            try:
+                fn()
+                self._tick()
+            except (PermissionError, ProcessLookupError, OSError) as err:
+                dlg = Gtk.MessageDialog(
+                    transient_for=self, flags=0, message_type=Gtk.MessageType.ERROR,
+                    buttons=Gtk.ButtonsType.OK, text=f"Gagal mengubah proses: {err}",
+                )
+                dlg.run()
+                dlg.destroy()
+
+        def _kill_pid(self, pid: int, sig: int) -> None:
+            self._safe_proc_op(lambda: os.kill(pid, sig))
 
         def _build_settings_page(self) -> Gtk.Box:
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
@@ -871,11 +1348,29 @@ def run_gui() -> int:
             self._hist_net.append(self._net_rx_kbs + self._net_tx_kbs)
 
             # Processes
-            rows = list_processes()
+            records = list_process_records()
+            rows = build_process_tree_rows(records) if self._tree_mode else [
+                (r["pid"], r["name"], r["cpu"], r["rss_mib"], r["stat"], r["user"], r["args"]) for r in records
+            ]
             self._last_proc_count = len(rows)
             self._last_cpu_pct = cpu_pct
+            if records:
+                top_cpu = max(records, key=lambda r: r["cpu"])
+                top_ram = max(records, key=lambda r: r["rss_mib"])
+                self._hist_cpu_top.append(f"{top_cpu['name']} ({top_cpu['cpu']:.1f}%)")
+                self._hist_ram_top.append(f"{top_ram['name']} ({top_ram['rss_mib']:.0f} MiB)")
+            else:
+                self._hist_cpu_top.append("")
+                self._hist_ram_top.append("")
             self._refresh_history(rows)
             self._refresh_users(rows)
+            if self._policies:
+                decs = evaluate_policies(records, self._policies, dry_run=self._gov_dry_run)
+                if decs:
+                    self._gov_log.extend(decs)
+                    self._gov_log = self._gov_log[-60:]
+                    if self._stack.get_visible_child_name() == "governor":
+                        self._refresh_governor()
 
             sel = self._proc_view.get_selection()
             selected_pid = None
@@ -917,9 +1412,11 @@ def run_gui() -> int:
             proc_cnt = getattr(self, "_last_proc_count", 0)
             l1, l5, l15 = os.getloadavg()
             if self._active_perf == "cpu":
+                temp = read_cpu_temperature()
+                temp_txt = f"     <b>Suhu:</b> {temp:.0f}°C" if temp is not None else ""
                 self._perf_stats.set_markup(
                     f"<b>Utilisasi:</b> {cpu_pct:.1f}%     <b>Proses:</b> {proc_cnt}     "
-                    f"<b>Thread logis:</b> {os.cpu_count() or 1}\n"
+                    f"<b>Thread logis:</b> {os.cpu_count() or 1}{temp_txt}\n"
                     f"<b>Uptime:</b> {read_uptime_text()}     <b>Load average:</b> {l1:.2f}, {l5:.2f}, {l15:.2f}"
                 )
             elif self._active_perf == "ram":
