@@ -37,6 +37,10 @@ class TestPhase5(unittest.TestCase):
         fp_hits = st.parse_flatpak_search("OBS Studio\tcom.obsproject.Studio\tLive streaming and recording\n")
         self.assertEqual(fp_hits[0]["package"], "com.obsproject.Studio")
 
+        self.assertEqual(st.build_launch_command({"source": "flatpak", "package": "com.obsproject.Studio"}), ["flatpak", "run", "com.obsproject.Studio"])
+        upds = st.parse_flatpak_updates("OBS Studio\tcom.obsproject.Studio\t31.0.0\n")
+        self.assertEqual(upds[0]["version"], "31.0.0")
+
     def test_drivers_lspci_parser(self):
         dr = load_module("flowmint_drivers", REPO_ROOT / "apps/drivers/flowmint_drivers.py")
         sample = (
