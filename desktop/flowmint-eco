@@ -16,10 +16,6 @@ GPU_EXTENSION_UUIDS = (BLUR_UUID, CORNERS_UUID)
 CONFIG_HOME = pathlib.Path(os.environ.get("XDG_CONFIG_HOME", pathlib.Path.home() / ".config"))
 STATE_FILE = CONFIG_HOME / "flowmint" / "eco-state.json"
 DESKTOP_COMMAND = pathlib.Path.home() / ".local" / "bin" / "flowmint-desktop"
-LYRICS_COMMAND = pathlib.Path.home() / ".local" / "bin" / "flowmint-lyrics"
-LYRICS_CONFIG = CONFIG_HOME / "flowmint" / "lyrics.json"
-LYRICS_NOW = pathlib.Path(os.environ.get("XDG_CACHE_HOME", pathlib.Path.home() / ".cache")) / "flowmint" / "now.json"
-LYRICS_PID = pathlib.Path(os.environ.get("XDG_CACHE_HOME", pathlib.Path.home() / ".cache")) / "flowmint" / "lyrics.pid"
 
 
 def _get(schema: str, key: str) -> str:
@@ -75,13 +71,6 @@ def set_eco(enabled: bool) -> None:
                 pass
         _save_state(state)
         subprocess.run([str(DESKTOP_COMMAND), "stop"], check=True)
-        if LYRICS_PID.exists():
-            try:
-                os.kill(int(LYRICS_PID.read_text(encoding="utf-8").strip()), 15)
-            except (OSError, ValueError):
-                pass
-        if LYRICS_NOW.parent.exists():
-            LYRICS_NOW.write_text('{"status":"none","title":"","artist":"","line":"","kind":"none","side":"right"}', encoding="utf-8")
         extensions = [item for item in _extensions() if item not in GPU_EXTENSION_UUIDS]
         _set("org.cinnamon", "enabled-extensions", _format_extensions(extensions))
         _set("org.cinnamon", "desktop-effects", "false")
@@ -106,12 +95,6 @@ def set_eco(enabled: bool) -> None:
     _set("org.cinnamon", "enabled-extensions", _format_extensions(extensions))
     _set("org.cinnamon", "desktop-effects", "true" if state["desktop_effects"] else "false")
     subprocess.run([str(DESKTOP_COMMAND), "start"], check=True)
-    if LYRICS_CONFIG.exists():
-        try:
-            if json.loads(LYRICS_CONFIG.read_text(encoding="utf-8")).get("enabled") and LYRICS_COMMAND.exists():
-                subprocess.Popen([str(LYRICS_COMMAND), "daemon"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-        except (OSError, json.JSONDecodeError):
-            pass
     STATE_FILE.unlink()
     print("Mode hemat nonaktif; desktop dipulihkan.")
 
