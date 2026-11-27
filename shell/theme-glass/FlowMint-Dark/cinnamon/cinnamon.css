@@ -45,6 +45,16 @@ stage {
     color: #ffffff;
 }
 
+.applet-box.fm-clock-hub,
+.applet-box.fm-clock-hub:hover,
+.applet-box.fm-clock-hub:checked {
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    padding: 0 4px;
+}
+
 /* Window list / dock icons — tanpa latar kotak, pancaran merah pada ikon aktif, efek menonjol saat hover */
 .grouped-window-list-item-box,
 .window-list-item-box {

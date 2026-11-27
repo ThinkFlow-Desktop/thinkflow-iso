@@ -2,12 +2,16 @@
 /* FlowMint Clock Hub — Identitas visual hitam-merah (#E2231A) + JetBrains Mono */
 
 /* Panel atas: tanpa latar belakang kaca, menyatu penuh dengan panel (maks 30 px) */
+.applet-box.fm-clock-hub,
+.applet-box.fm-clock-hub:hover,
+.applet-box.fm-clock-hub:checked,
+.applet-box.fm-clock-hub:active,
 .fm-clock-hub {
     background-color: transparent;
     background-image: none;
     border: none;
     box-shadow: none;
-    spacing: 8px;
+    spacing: 14px;
     padding: 0 4px;
 }
 
@@ -22,6 +26,10 @@
     padding: 2px 4px;
     color: #F2F2F2;
     transition-duration: 120ms;
+}
+
+.fm-power-btn {
+    margin-right: 6px;
 }
 
 .fm-power-btn:hover,
