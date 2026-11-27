@@ -252,6 +252,8 @@ class FlowMintClockHubApplet extends Applet.Applet {
         });
 
         this._localAgenda = this._loadLocalAgenda();
+        this._ensureAppletStylesheet();
+        this._themeSetId = Main.themeManager ? Main.themeManager.connect("theme-set", () => this._ensureAppletStylesheet()) : 0;
         this._buildPanelUI();
         this._buildPowerMenu();
         this._bindNotificationTray();
@@ -2391,7 +2393,22 @@ class FlowMintClockHubApplet extends Applet.Applet {
         }
     }
 
+    _ensureAppletStylesheet() {
+        try {
+            if (!this.metadata || !this.metadata.path) return;
+            const theme = St.ThemeContext.get_for_stage(global.stage).get_theme();
+            const cssFile = Gio.File.new_for_path(`${this.metadata.path}/stylesheet.css`);
+            if (theme && cssFile.query_exists(null)) {
+                theme.load_stylesheet(cssFile);
+            }
+        } catch (_e) {}
+    }
+
     on_applet_removed_from_panel() {
+        if (this._themeSetId && Main.themeManager) {
+            try { Main.themeManager.disconnect(this._themeSetId); } catch (_e) {}
+            this._themeSetId = 0;
+        }
         if (this._minuteTimerId) {
             GLib.source_remove(this._minuteTimerId);
             this._minuteTimerId = 0;

@@ -21,7 +21,10 @@ const appsys = Cinnamon.AppSystem.get_default();
 class FlowMintMenuApplet extends Applet.TextIconApplet {
     constructor(metadata, orientation, panelHeight, instanceId) {
         super(orientation, panelHeight, instanceId);
+        this.metadata = metadata;
         this.setAllowedLayout(Applet.AllowedLayout.BOTH);
+        this._ensureAppletStylesheet();
+        this._themeSetId = Main.themeManager ? Main.themeManager.connect("theme-set", () => this._ensureAppletStylesheet()) : 0;
 
         this.settings = new Settings.AppletSettings(this, metadata.uuid, instanceId);
         this.settings.bind("menu-icon", "menuIcon", this._updateIcon.bind(this));
@@ -100,7 +103,22 @@ class FlowMintMenuApplet extends Applet.TextIconApplet {
         this.menu.toggle();
     }
 
+    _ensureAppletStylesheet() {
+        try {
+            if (!this.metadata || !this.metadata.path) return;
+            const theme = St.ThemeContext.get_for_stage(global.stage).get_theme();
+            const cssFile = Gio.File.new_for_path(`${this.metadata.path}/stylesheet.css`);
+            if (theme && cssFile.query_exists(null)) {
+                theme.load_stylesheet(cssFile);
+            }
+        } catch (_e) {}
+    }
+
     on_applet_removed_from_panel() {
+        if (this._themeSetId && Main.themeManager) {
+            try { Main.themeManager.disconnect(this._themeSetId); } catch (_e) {}
+            this._themeSetId = 0;
+        }
         Main.keybindingManager.removeHotKey("flowmint-menu-toggle");
         if (this._installedId) appsys.disconnect(this._installedId);
         if (this._favId) AppFavorites.getAppFavorites().disconnect(this._favId);

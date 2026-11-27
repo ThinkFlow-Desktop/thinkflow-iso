@@ -78,6 +78,9 @@ function safeSettings(schemaId) {
 class FlowMintControlCenter extends Applet.IconApplet {
     constructor(metadata, orientation, panelHeight, instanceId) {
         super(orientation, panelHeight, instanceId);
+        this.metadata = metadata;
+        this._ensureAppletStylesheet();
+        this._themeSetId = Main.themeManager ? Main.themeManager.connect("theme-set", () => this._ensureAppletStylesheet()) : 0;
         this._iconDark = `${metadata.path}/icon.svg`;
         this._iconLight = `${metadata.path}/icon-light.svg`;
         this._themeSettings = safeSettings("org.cinnamon.theme");
@@ -861,6 +864,27 @@ class FlowMintControlCenter extends Applet.IconApplet {
             Main.expo.toggle();
         });
         this._wsRow.add(expoBtn);
+    }
+
+    _ensureAppletStylesheet() {
+        try {
+            if (!this.metadata || !this.metadata.path) return;
+            const theme = St.ThemeContext.get_for_stage(global.stage).get_theme();
+            const cssFile = Gio.File.new_for_path(`${this.metadata.path}/stylesheet.css`);
+            if (theme && cssFile.query_exists(null)) {
+                theme.load_stylesheet(cssFile);
+            }
+        } catch (_e) {}
+    }
+
+    on_applet_removed_from_panel() {
+        if (this._themeSetId && Main.themeManager) {
+            try { Main.themeManager.disconnect(this._themeSetId); } catch (_e) {}
+            this._themeSetId = 0;
+        }
+        if (this.settings) {
+            try { this.settings.finalize(); } catch (_e) {}
+        }
     }
 }
 

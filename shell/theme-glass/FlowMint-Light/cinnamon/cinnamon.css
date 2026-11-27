@@ -45,54 +45,63 @@ stage {
     color: #16161a;
 }
 
-/* Window list / dock icons — Windows 11 full-pill distinction (running vs focused) + FlowMint accent */
+/* Window list / dock icons — tanpa latar kotak, pancaran merah pada ikon aktif, efek menonjol saat hover */
 .grouped-window-list-item-box,
 .window-list-item-box {
     background-color: transparent;
-    border: 1px solid transparent;
-    border-radius: 7px;
-    margin: 1px 3px;
-    padding: 0 5px;
-    transition-duration: 90ms;
+    border: none;
+    border-radius: 10px;
+    box-shadow: none;
+    min-width: 22px;
+    min-height: 18px;
+    margin: 0;
+    padding: 2px 4px;
+    transition-duration: 120ms;
 }
 
 .grouped-window-list-item-box:hover,
 .window-list-item-box:hover {
-    background-color: rgba(20, 20, 28, 0.10);
-    border-color: rgba(20, 20, 28, 0.12);
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
+    padding: 0px 4px 4px 4px;
+    icon-shadow: 0 2px 8px rgba(20, 20, 28, 0.30);
 }
 
 .grouped-window-list-item-box:active,
 .grouped-window-list-item-box:checked,
 .window-list-item-box:active,
 .window-list-item-box:checked {
-    background-color: rgba(20, 20, 28, 0.08);
-    border-color: rgba(20, 20, 28, 0.12);
-    box-shadow: inset 0 -2px 0 0 rgba(20, 20, 28, 0.42);
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
+    icon-shadow: 0 0 6px rgba(226, 35, 26, 0.75);
 }
 
 .grouped-window-list-item-box:focus,
 .window-list-item-box:focus {
-    background-color: rgba(255, 255, 255, 0.65);
-    border-color: rgba(20, 20, 28, 0.18);
-    box-shadow: inset 0 -2px 0 0 #e2231a;
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
+    icon-shadow: 0 0 10px rgba(226, 35, 26, 1.0);
+}
+
+.grouped-window-list-item-box:focus:hover,
+.window-list-item-box:focus:hover {
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
+    padding: 0px 4px 4px 4px;
+    icon-shadow: 0 0 11px rgba(226, 35, 26, 1.0);
 }
 
 .grouped-window-list-box {
     background-color: rgba(246, 246, 250, 0.78);
     border: 1px solid rgba(20, 20, 28, 0.14);
-    border-radius: 15px;
-    padding: 2px 8px;
-    margin-bottom: 3px;
+    border-radius: 14px;
+    padding: 1px 8px;
+    margin-bottom: 10px;
     spacing: 4px;
-}
-
-.grouped-window-list-item-box {
-    min-width: 24px;
-    min-height: 22px;
-    border-radius: 10px;
-    padding: 1px 4px;
-    margin: 0;
 }
 
 .workspace-button {
