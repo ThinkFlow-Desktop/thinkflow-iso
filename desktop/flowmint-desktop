@@ -16,7 +16,7 @@ CONFIG_HOME = pathlib.Path(os.environ.get("XDG_CONFIG_HOME", pathlib.Path.home()
 STATE_HOME = pathlib.Path(os.environ.get("XDG_STATE_HOME", pathlib.Path.home() / ".local/state"))
 CONFIG_DIR = CONFIG_HOME / "flowmint" / "desktop"
 PID_FILE = STATE_HOME / "flowmint" / "desktop-pids.json"
-CONFIGS = ("left.conf", "agenda.conf", "media.conf")
+CONFIGS = ("left.conf",)
 
 
 def _read_pids() -> list[dict[str, object]]:

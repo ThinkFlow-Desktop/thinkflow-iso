@@ -1,0 +1,60 @@
+{
+  "header-clock": {
+    "type": "header",
+    "description": "Tampilan Panel Atas"
+  },
+  "clock-format": {
+    "type": "combobox",
+    "default": "24h",
+    "description": "Format jam",
+    "options": {
+      "24 jam (19:54)": "24h",
+      "12 jam (07:54 PM)": "12h"
+    }
+  },
+  "clock-font-size": {
+    "type": "spinbutton",
+    "default": 10,
+    "min": 8,
+    "max": 14,
+    "step": 1,
+    "units": "pt",
+    "description": "Ukuran font jam"
+  },
+  "date-font-size": {
+    "type": "spinbutton",
+    "default": 7,
+    "min": 6,
+    "max": 11,
+    "step": 1,
+    "units": "pt",
+    "description": "Ukuran font tanggal"
+  },
+  "header-calendar": {
+    "type": "header",
+    "description": "Kalender & Agenda"
+  },
+  "week-start": {
+    "type": "combobox",
+    "default": "monday",
+    "description": "Awal minggu kalender",
+    "options": {
+      "Senin": "monday",
+      "Minggu": "sunday"
+    }
+  },
+  "show-week-numbers": {
+    "type": "switch",
+    "default": false,
+    "description": "Tampilkan nomor minggu"
+  },
+  "show-agenda": {
+    "type": "switch",
+    "default": true,
+    "description": "Tampilkan agenda 14 hari ke depan"
+  },
+  "last-active-tab": {
+    "type": "generic",
+    "default": "calendar"
+  }
+}

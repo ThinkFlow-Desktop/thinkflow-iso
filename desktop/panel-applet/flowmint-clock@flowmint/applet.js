@@ -1,0 +1,1628 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// FlowMint Clock Hub — Applet panel atas terpadu (tombol daya, jam-tanggal, badge, & popup 3 tab)
+
+const Applet = imports.ui.applet;
+const Clutter = imports.gi.Clutter;
+const Gio = imports.gi.Gio;
+const GLib = imports.gi.GLib;
+const Lang = imports.lang;
+const Main = imports.ui.main;
+const NotificationDestroyedReason = imports.ui.messageTray.NotificationDestroyedReason;
+const PopupMenu = imports.ui.popupMenu;
+const Settings = imports.ui.settings;
+const St = imports.gi.St;
+const Util = imports.misc.util;
+
+let UPowerGlib = null;
+try {
+    UPowerGlib = imports.gi.UPowerGlib;
+} catch (e) {
+    UPowerGlib = null;
+}
+
+let Slider = null;
+try {
+    Slider = imports.ui.slider;
+} catch (e) {
+    Slider = null;
+}
+
+const SHORT_DAYS = ["Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab"];
+const FULL_DAYS = ["Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"];
+const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
+const FULL_MONTHS = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
+
+const PAGE_ORDER = ["calendar", "media", "notifications"];
+const PAGE_LABELS = {
+    calendar: "Kalender",
+    media: "Media",
+    notifications: "Notifikasi"
+};
+
+function formatBadgeCount(count) {
+    let n = Math.max(0, Number(count) || 0);
+    return n > 99 ? "99+" : String(n);
+}
+
+function dateKeyStr(d) {
+    let m = d.getMonth() + 1;
+    let day = d.getDate();
+    return `${d.getFullYear()}-${m < 10 ? "0" + m : m}-${day < 10 ? "0" + day : day}`;
+}
+
+function getIsoWeekNumber(dateObj) {
+    let d = new Date(Date.UTC(dateObj.getFullYear(), dateObj.getMonth(), dateObj.getDate()));
+    let dayNum = d.getUTCDay() || 7;
+    d.setUTCDate(d.getUTCDate() + 4 - dayNum);
+    let yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+    return Math.ceil((((d - yearStart) / 86400000) + 1) / 7);
+}
+
+function formatRelativeTimeId(origTime, nowTime) {
+    if (!origTime) {
+        return "";
+    }
+    let now = nowTime || new Date();
+    let diff = Math.max(0, Math.floor((now.getTime() - origTime.getTime()) / 1000));
+    if (diff <= 15) {
+        return "baru saja";
+    }
+    if (diff < 60) {
+        return `${diff} detik yang lalu`;
+    }
+    if (diff < 3600) {
+        return `${Math.floor(diff / 60)} menit yang lalu`;
+    }
+    if (diff < 86400) {
+        return `${Math.floor(diff / 3600)} jam yang lalu`;
+    }
+    let h = origTime.getHours();
+    let m = origTime.getMinutes();
+    let hh = h < 10 ? "0" + h : String(h);
+    let mm = m < 10 ? "0" + m : String(m);
+    return `${origTime.getDate()} ${SHORT_MONTHS[origTime.getMonth()]}, ${hh}:${mm}`;
+}
+
+function formatMediaTime(sec) {
+    let s = Math.max(0, Math.floor(Number(sec) || 0));
+    let h = Math.floor(s / 3600);
+    let m = Math.floor((s % 3600) / 60);
+    let r = s % 60;
+    let padR = r < 10 ? "0" + r : String(r);
+    if (h > 0) {
+        let padM = m < 10 ? "0" + m : String(m);
+        return `${h}:${padM}:${padR}`;
+    }
+    return `${m}:${padR}`;
+}
+
+function friendlyPlayerName(busName) {
+    let raw = String(busName || "").replace(/^org\.mpris\.MediaPlayer2\./, "");
+    raw = raw.replace(/\.instance.*$/, "");
+    if (!raw) {
+        return "Pemutar";
+    }
+    return raw.charAt(0).toUpperCase() + raw.slice(1);
+}
+
+function parseLyricsNowJson(rawText) {
+    try {
+        let obj = JSON.parse(rawText);
+        if (obj && obj.kind === "lyric" && obj.line) {
+            return { text: String(obj.line), muted: false };
+        }
+        if (obj && obj.kind === "instrumental") {
+            return { text: "♪ instrumental", muted: true };
+        }
+    } catch (e) {
+        // Fallback senyap ke not balok redup
+    }
+    return { text: "♪", muted: true };
+}
+
+class FlowMintClockHubApplet extends Applet.Applet {
+    constructor(metadata, orientation, panel_height, instance_id) {
+        super(orientation, panel_height, instance_id);
+        this.metadata = metadata;
+        this.orientation = orientation;
+        this.setAllowedLayout(Applet.AllowedLayout.HORIZONTAL);
+
+        this._minuteTimerId = 0;
+        this._upClient = null;
+        this._upSignalId = 0;
+        this._popupBuilt = false;
+        this._notifCount = 0;
+        this._notifications = [];
+        this._traySignalId = 0;
+        this._notifSettings = null;
+        this._dndSignalId = 0;
+        this._activePage = "calendar";
+        this._viewYear = new Date().getFullYear();
+        this._viewMonth = new Date().getMonth();
+        this._selectedDate = new Date();
+        this._edsEventsByDay = {};
+        this._ecoMonitor = null;
+        this._ecoMonId = 0;
+        this._tabButtons = {};
+        this._tabDots = {};
+        this._pages = {};
+        this._mprisPlayers = [];
+        this._selectedPlayer = null;
+        this._mediaState = null;
+        this._mediaProgressTimerId = 0;
+        this._dbusNameSubId = 0;
+        this._dbusPropSubId = 0;
+        this._lyricMonitor = null;
+        this._lyricMonId = 0;
+        this._mediaDragging = false;
+
+        // Pengaturan applet (skema Cinnamon)
+        this.settings = new Settings.AppletSettings(this, metadata.uuid, instance_id);
+        this.settings.bind("clock-format", "clockFormat", this._onSettingsChanged.bind(this));
+        this.settings.bind("clock-font-size", "clockFontSize", this._onSettingsChanged.bind(this));
+        this.settings.bind("date-font-size", "dateFontSize", this._onSettingsChanged.bind(this));
+        this.settings.bind("week-start", "weekStart", this._onSettingsChanged.bind(this));
+        this.settings.bind("show-week-numbers", "showWeekNumbers", this._onSettingsChanged.bind(this));
+        this.settings.bind("show-agenda", "showAgenda", this._onSettingsChanged.bind(this));
+        this.settings.bind("last-active-tab", "lastActiveTab");
+
+        // Catatan: FlowMint Clock Hub selalu tampil di panel atas termasuk saat Mode Super Hemat.
+        // Mode Hemat hanya menonaktifkan blur dan animasi popup (kelas fm-hub-popup-eco).
+        this.actor.add_style_class_name("fm-clock-hub");
+
+        this.menuManager = new PopupMenu.PopupMenuManager(this);
+        this.menu = new Applet.AppletPopupMenu(this, orientation);
+        this.menu.setCustomStyleClass("fm-hub-menu");
+        this.menuManager.addMenu(this.menu);
+        this.menu.connect("open-state-changed", (_menu, isOpen) => {
+            if (isOpen) {
+                this._applyEcoPopupStyle();
+                this._updateClockText();
+                this._animateActorIn(this._popupRoot, 0);
+                if (this._activePage === "calendar") {
+                    this._fetchSystemCalendarEvents();
+                } else if (this._activePage === "notifications") {
+                    this._refreshNotificationTimestamps();
+                }
+            }
+            this._updateMediaProgressTimer();
+        });
+
+        this._buildPanelUI();
+        this._buildPowerMenu();
+        this._bindNotificationTray();
+        this._initEcoMonitor();
+        this._bindResumeSignal();
+        this._scheduleNextMinuteTick();
+    }
+
+    _buildPanelUI() {
+        // 1. Tombol Daya [⏻]
+        this._powerBtn = new St.Button({
+            style_class: "fm-power-btn",
+            reactive: true,
+            can_focus: true
+        });
+        this._powerBtn.set_child(new St.Icon({
+            icon_name: "system-shutdown-symbolic",
+            icon_type: St.IconType.SYMBOLIC,
+            icon_size: 14
+        }));
+        this._powerBtn.connect("clicked", () => {
+            if (this.menu.isOpen) {
+                this.menu.close();
+            }
+            this._powerMenu.toggle();
+        });
+        this.actor.add_actor(this._powerBtn);
+
+        // 2. Jam & Tanggal Bertumpuk
+        this._clockBtn = new St.Button({
+            style_class: "fm-clock-btn",
+            reactive: true,
+            can_focus: true
+        });
+        let clockBox = new St.BoxLayout({
+            vertical: true,
+            style_class: "fm-clock-stack",
+            y_align: Clutter.ActorAlign.CENTER
+        });
+        this._timeLabel = new St.Label({
+            text: "--:--",
+            style_class: "fm-clock-time",
+            x_align: Clutter.ActorAlign.CENTER
+        });
+        this._dateLabel = new St.Label({
+            text: "---",
+            style_class: "fm-clock-date",
+            x_align: Clutter.ActorAlign.CENTER
+        });
+        clockBox.add_actor(this._timeLabel);
+        clockBox.add_actor(this._dateLabel);
+        this._clockBtn.set_child(clockBox);
+        this._clockBtn.connect("clicked", () => {
+            this._openHubPopup("calendar");
+        });
+        this.actor.add_actor(this._clockBtn);
+
+        // 3. Badge Notifikasi [🔔 badge] (hanya tampil bila ada notifikasi)
+        this._notifBtn = new St.Button({
+            style_class: "fm-notif-btn",
+            reactive: true,
+            can_focus: true,
+            visible: false
+        });
+        let notifBox = new St.BoxLayout({ y_align: Clutter.ActorAlign.CENTER });
+        notifBox.add_actor(new St.Icon({
+            icon_name: "bell-symbolic",
+            icon_type: St.IconType.SYMBOLIC,
+            icon_size: 13
+        }));
+        this._notifBadge = new St.Label({
+            text: "0",
+            style_class: "fm-notif-badge",
+            y_align: Clutter.ActorAlign.CENTER
+        });
+        notifBox.add_actor(this._notifBadge);
+        this._notifBtn.set_child(notifBox);
+        this._notifBtn.connect("clicked", () => {
+            this._openHubPopup("notifications");
+        });
+        this.actor.add_actor(this._notifBtn);
+
+        this._applyFontSizes();
+    }
+
+    _buildPowerMenu() {
+        this._powerMenu = new Applet.AppletPopupMenu(this, this.orientation);
+        this._powerMenu.setCustomStyleClass("fm-power-menu");
+        this.menuManager.addMenu(this._powerMenu);
+
+        // Hibernasi disembunyikan (swap sistem hanya 2 GiB vs RAM 16 GB)
+        const actions = [
+            ["Kunci layar", "system-lock-screen-symbolic", "cinnamon-screensaver-command --lock"],
+            ["Tidur", "weather-clear-night-symbolic", "systemctl suspend"],
+            null,
+            ["Mulai ulang", "system-reboot-symbolic", "cinnamon-session-quit --reboot"],
+            ["Matikan", "system-shutdown-symbolic", "cinnamon-session-quit --power-off"],
+            ["Keluar", "system-log-out-symbolic", "cinnamon-session-quit --logout"]
+        ];
+        for (let spec of actions) {
+            if (!spec) {
+                this._powerMenu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+                continue;
+            }
+            let [label, iconName, cmd] = spec;
+            let item = new PopupMenu.PopupIconMenuItem(label, iconName, St.IconType.SYMBOLIC);
+            item.connect("activate", () => {
+                Util.spawnCommandLine(cmd);
+            });
+            this._powerMenu.addMenuItem(item);
+        }
+    }
+
+    _bindResumeSignal() {
+        if (!UPowerGlib) {
+            return;
+        }
+        try {
+            this._upClient = new UPowerGlib.Client();
+            let sigName = "notify-resume";
+            try {
+                this._upSignalId = this._upClient.connect(sigName, () => this._scheduleNextMinuteTick());
+            } catch (e) {
+                this._upSignalId = this._upClient.connect("notify::resume", () => this._scheduleNextMinuteTick());
+            }
+        } catch (e) {
+            this._upClient = null;
+        }
+    }
+
+    _updateClockText() {
+        let now = GLib.DateTime.new_now_local();
+        let hour = now.get_hour();
+        let minute = now.get_minute();
+        let padMin = minute < 10 ? "0" + minute : String(minute);
+
+        let timeStr = "";
+        if (this.clockFormat === "12h") {
+            let suffix = hour >= 12 ? "PM" : "AM";
+            let h12 = hour % 12;
+            if (h12 === 0) {
+                h12 = 12;
+            }
+            let padH = h12 < 10 ? "0" + h12 : String(h12);
+            timeStr = `${padH}:${padMin} ${suffix}`;
+        } else {
+            let padH = hour < 10 ? "0" + hour : String(hour);
+            timeStr = `${padH}:${padMin}`;
+        }
+        this._timeLabel.set_text(timeStr);
+
+        let dowIdx = now.get_day_of_week() % 7; // GLib: 1=Sen..7=Min -> 0=Min..6=Sab
+        let dayNum = now.get_day_of_month();
+        let monIdx = now.get_month() - 1;
+        this._dateLabel.set_text(`${SHORT_DAYS[dowIdx]}, ${dayNum} ${SHORT_MONTHS[monIdx]}`);
+
+        if (this._heroTimeLabel) {
+            this._heroTimeLabel.set_text(timeStr);
+        }
+        if (this._heroDateLabel) {
+            this._heroDateLabel.set_text(`${FULL_DAYS[dowIdx]}, ${dayNum} ${FULL_MONTHS[monIdx]} ${now.get_year()}`);
+        }
+    }
+
+    _scheduleNextMinuteTick() {
+        if (this._minuteTimerId) {
+            GLib.source_remove(this._minuteTimerId);
+            this._minuteTimerId = 0;
+        }
+        this._updateClockText();
+        let now = GLib.DateTime.new_now_local();
+        let delay = Math.max(1, 60 - now.get_second());
+        this._minuteTimerId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, delay, () => {
+            this._minuteTimerId = 0;
+            this._scheduleNextMinuteTick();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _setNotificationCount(count) {
+        this._notifCount = Math.max(0, Number(count) || 0);
+        if (this._notifCount <= 0) {
+            this._notifBtn.hide();
+        } else {
+            this._notifBadge.set_text(formatBadgeCount(this._notifCount));
+            this._notifBtn.show();
+        }
+    }
+
+    _initEcoMonitor() {
+        let ecoPath = GLib.get_home_dir() + "/.config/flowmint/eco-state.json";
+        try {
+            let f = Gio.File.new_for_path(ecoPath);
+            this._ecoMonitor = f.monitor_file(Gio.FileMonitorFlags.NONE, null);
+            this._ecoMonId = this._ecoMonitor.connect("changed", () => this._applyEcoPopupStyle());
+        } catch (e) {
+            this._ecoMonitor = null;
+        }
+    }
+
+    _isEcoActive() {
+        return GLib.file_test(GLib.get_home_dir() + "/.config/flowmint/eco-state.json", GLib.FileTest.EXISTS);
+    }
+
+    _applyEcoPopupStyle() {
+        let eco = this._isEcoActive();
+        if (this._popupRoot) {
+            if (eco) {
+                this._popupRoot.add_style_class_name("fm-hub-popup-eco");
+            } else {
+                this._popupRoot.remove_style_class_name("fm-hub-popup-eco");
+            }
+        }
+        if (this._powerMenu && this._powerMenu.actor) {
+            if (eco) {
+                this._powerMenu.actor.add_style_class_name("fm-power-menu-eco");
+            } else {
+                this._powerMenu.actor.remove_style_class_name("fm-power-menu-eco");
+            }
+        }
+    }
+
+    _animateActorIn(actor, dir) {
+        if (!actor || this._isEcoActive()) {
+            if (actor) {
+                actor.opacity = 255;
+                actor.translation_x = 0;
+            }
+            return;
+        }
+        try {
+            actor.opacity = 0;
+            actor.translation_x = dir ? dir * 20 : 0;
+            actor.ease({
+                opacity: 255,
+                translation_x: 0,
+                duration: 160,
+                mode: Clutter.AnimationMode.EASE_OUT_QUAD
+            });
+        } catch (e) {
+            actor.opacity = 255;
+            actor.translation_x = 0;
+        }
+    }
+
+    _openHubPopup(tabId) {
+        if (this._powerMenu && this._powerMenu.isOpen) {
+            this._powerMenu.close();
+        }
+        if (!this._popupBuilt) {
+            this._buildPopupLazy();
+        }
+        let target = tabId || "calendar";
+        if (this.menu.isOpen) {
+            if (this._activePage !== target) {
+                this._switchPage(target, true);
+            } else {
+                this.menu.close();
+            }
+            return;
+        }
+        this._switchPage(target, false);
+        this.menu.open();
+    }
+
+    _applyFontSizes() {
+        let timePt = Number(this.clockFontSize) || 10;
+        let datePt = Number(this.dateFontSize) || 7;
+        this._timeLabel.set_style(`font-size: ${timePt}pt; line-height: 1.05;`);
+        this._dateLabel.set_style(`font-size: ${datePt}pt; line-height: 1.05;`);
+    }
+
+    _buildPopupLazy() {
+        this._popupBuilt = true;
+        this._popupRoot = new St.BoxLayout({
+            vertical: true,
+            style_class: "fm-hub-popup"
+        });
+
+        // Header navigasi: [‹] [● Kalender | Media | Notifikasi] [›]
+        let navRow = new St.BoxLayout({
+            style_class: "fm-nav-row",
+            x_align: Clutter.ActorAlign.FILL,
+            y_align: Clutter.ActorAlign.CENTER
+        });
+
+        let prevPageBtn = new St.Button({ style_class: "fm-nav-arrow", reactive: true, can_focus: true });
+        prevPageBtn.set_child(new St.Icon({ icon_name: "go-previous-symbolic", icon_type: St.IconType.SYMBOLIC, icon_size: 14 }));
+        prevPageBtn.connect("clicked", () => this._stepPage(-1));
+
+        let segBar = new St.BoxLayout({ style_class: "fm-seg-bar", x_expand: true, x_align: Clutter.ActorAlign.CENTER });
+        for (let pageId of PAGE_ORDER) {
+            let btn = new St.Button({ style_class: "fm-seg-btn", reactive: true, can_focus: true });
+            let inner = new St.BoxLayout({ style_class: "fm-seg-inner", y_align: Clutter.ActorAlign.CENTER });
+            let dot = new St.Widget({ style_class: "fm-red-dot", visible: pageId === "calendar" });
+            let lbl = new St.Label({ text: PAGE_LABELS[pageId] });
+            inner.add_actor(dot);
+            inner.add_actor(lbl);
+            btn.set_child(inner);
+            btn.connect("clicked", () => this._switchPage(pageId, true));
+            segBar.add_actor(btn);
+            this._tabButtons[pageId] = btn;
+            this._tabDots[pageId] = dot;
+        }
+
+        let nextPageBtn = new St.Button({ style_class: "fm-nav-arrow", reactive: true, can_focus: true });
+        nextPageBtn.set_child(new St.Icon({ icon_name: "go-next-symbolic", icon_type: St.IconType.SYMBOLIC, icon_size: 14 }));
+        nextPageBtn.connect("clicked", () => this._stepPage(1));
+
+        navRow.add_actor(prevPageBtn);
+        navRow.add_actor(segBar);
+        navRow.add_actor(nextPageBtn);
+        this._popupRoot.add_actor(navRow);
+
+        // Kontainer 3 halaman
+        this._pageHost = new St.BoxLayout({ vertical: true, x_expand: true });
+        this._pages.calendar = this._buildCalendarPage();
+        this._pages.media = this._buildMediaPage();
+        this._pages.notifications = this._buildNotificationsPage();
+
+        for (let pageId of PAGE_ORDER) {
+            this._pages[pageId].visible = (pageId === "calendar");
+            this._pageHost.add_actor(this._pages[pageId]);
+        }
+        this._popupRoot.add_actor(this._pageHost);
+        this.menu.addActor(this._popupRoot);
+        this.menu.actor.connect("key-press-event", (actor, ev) => this._onMenuKeyPress(actor, ev));
+
+        this._applyEcoPopupStyle();
+        this._updateClockText();
+        this._switchPage("calendar", false);
+    }
+
+    _onMenuKeyPress(_actor, event) {
+        let sym = event.get_key_symbol();
+        if (sym === Clutter.KEY_Escape) {
+            this.menu.close();
+            return Clutter.EVENT_STOP;
+        }
+        if (sym === Clutter.KEY_Tab) {
+            this._stepPage(1);
+            return Clutter.EVENT_STOP;
+        }
+        if (sym === Clutter.KEY_ISO_Left_Tab) {
+            this._stepPage(-1);
+            return Clutter.EVENT_STOP;
+        }
+        if (this._activePage === "calendar") {
+            if (sym === Clutter.KEY_Left) {
+                this._shiftSelectedDay(-1);
+                return Clutter.EVENT_STOP;
+            }
+            if (sym === Clutter.KEY_Right) {
+                this._shiftSelectedDay(1);
+                return Clutter.EVENT_STOP;
+            }
+            if (sym === Clutter.KEY_Up) {
+                this._shiftSelectedDay(-7);
+                return Clutter.EVENT_STOP;
+            }
+            if (sym === Clutter.KEY_Down) {
+                this._shiftSelectedDay(7);
+                return Clutter.EVENT_STOP;
+            }
+            if (sym === Clutter.KEY_Page_Up) {
+                this._shiftMonth(-1);
+                return Clutter.EVENT_STOP;
+            }
+            if (sym === Clutter.KEY_Page_Down) {
+                this._shiftMonth(1);
+                return Clutter.EVENT_STOP;
+            }
+        } else {
+            if (sym === Clutter.KEY_Left) {
+                this._stepPage(-1);
+                return Clutter.EVENT_STOP;
+            }
+            if (sym === Clutter.KEY_Right) {
+                this._stepPage(1);
+                return Clutter.EVENT_STOP;
+            }
+        }
+        return Clutter.EVENT_PROPAGATE;
+    }
+
+    _buildPlaceholderPage(title, subtitle) {
+        let box = new St.BoxLayout({ vertical: true, style_class: "fm-placeholder-card" });
+        box.add_actor(new St.Label({ text: title, style: "font-weight: 700; font-size: 11pt;" }));
+        let sub = new St.Label({ text: subtitle, style_class: "fm-muted" });
+        sub.clutter_text.line_wrap = true;
+        box.add_actor(sub);
+        return box;
+    }
+
+    _stepPage(delta) {
+        let curIdx = PAGE_ORDER.indexOf(this._activePage);
+        let nextIdx = (curIdx + delta + PAGE_ORDER.length) % PAGE_ORDER.length;
+        this._switchPage(PAGE_ORDER[nextIdx], true);
+    }
+
+    _switchPage(pageId, animate) {
+        if (!this._pages[pageId]) {
+            return;
+        }
+        let oldIdx = PAGE_ORDER.indexOf(this._activePage);
+        let newIdx = PAGE_ORDER.indexOf(pageId);
+        let dir = newIdx >= oldIdx ? 1 : -1;
+
+        this._activePage = pageId;
+        this.lastActiveTab = pageId;
+
+        for (let id of PAGE_ORDER) {
+            let active = (id === pageId);
+            this._pages[id].visible = active;
+            let btn = this._tabButtons[id];
+            let dot = this._tabDots[id];
+            if (btn) {
+                if (active) {
+                    btn.add_style_class_name("fm-seg-active");
+                } else {
+                    btn.remove_style_class_name("fm-seg-active");
+                }
+            }
+            if (dot) {
+                dot.visible = active;
+            }
+        }
+        if (animate) {
+            this._animateActorIn(this._pages[pageId], dir);
+        }
+        if (pageId === "notifications") {
+            this._refreshNotificationTimestamps();
+        }
+        this._updateMediaProgressTimer();
+    }
+
+    _buildCalendarPage() {
+        let page = new St.BoxLayout({ vertical: true });
+
+        // 1. Kartu Jam Saat Ini + Tanggal Lengkap + Tombol "Hari ini"
+        let hero = new St.BoxLayout({ style_class: "fm-clock-hero-card", y_align: Clutter.ActorAlign.CENTER });
+        let heroLeft = new St.BoxLayout({ vertical: true, x_expand: true });
+        this._heroTimeLabel = new St.Label({ text: "--:--", style_class: "fm-hero-time" });
+        this._heroDateLabel = new St.Label({ text: "---", style_class: "fm-hero-date" });
+        heroLeft.add_actor(this._heroTimeLabel);
+        heroLeft.add_actor(this._heroDateLabel);
+
+        let todayBtn = new St.Button({ label: "Hari ini", style_class: "fm-pill-btn", reactive: true, can_focus: true, y_align: Clutter.ActorAlign.CENTER });
+        todayBtn.connect("clicked", () => this._resetToToday());
+
+        hero.add_actor(heroLeft);
+        hero.add_actor(todayBtn);
+        page.add_actor(hero);
+
+        // 2. Kartu Kalender Bulanan (geser bulan sebelum/sesudah)
+        let calCard = new St.BoxLayout({ vertical: true, style_class: "fm-cal-card" });
+        let calHdr = new St.BoxLayout({ y_align: Clutter.ActorAlign.CENTER });
+
+        let prevMonBtn = new St.Button({ style_class: "fm-nav-arrow", reactive: true, can_focus: true });
+        prevMonBtn.set_child(new St.Icon({ icon_name: "go-previous-symbolic", icon_type: St.IconType.SYMBOLIC, icon_size: 13 }));
+        prevMonBtn.connect("clicked", () => this._shiftMonth(-1));
+
+        this._calMonthLabel = new St.Label({
+            text: "",
+            style_class: "fm-cal-month-title",
+            x_expand: true,
+            x_align: Clutter.ActorAlign.CENTER
+        });
+
+        let nextMonBtn = new St.Button({ style_class: "fm-nav-arrow", reactive: true, can_focus: true });
+        nextMonBtn.set_child(new St.Icon({ icon_name: "go-next-symbolic", icon_type: St.IconType.SYMBOLIC, icon_size: 13 }));
+        nextMonBtn.connect("clicked", () => this._shiftMonth(1));
+
+        calHdr.add_actor(prevMonBtn);
+        calHdr.add_actor(this._calMonthLabel);
+        calHdr.add_actor(nextMonBtn);
+        calCard.add_actor(calHdr);
+
+        this._calGridBox = new St.BoxLayout({ vertical: true });
+        calCard.add_actor(this._calGridBox);
+        page.add_actor(calCard);
+
+        // 3. Agenda 14 Hari Ke Depan
+        this._agendaBox = new St.BoxLayout({ vertical: true, style_class: "fm-agenda-box" });
+        let agHdrRow = new St.BoxLayout({ y_align: Clutter.ActorAlign.CENTER });
+        agHdrRow.add_actor(new St.Label({ text: "14 HARI KE DEPAN", style_class: "fm-agenda-header", x_expand: true }));
+        this._agendaStatusLabel = new St.Label({ text: "Tak ada acara", style_class: "fm-muted", style: "font-size: 8pt;" });
+        agHdrRow.add_actor(this._agendaStatusLabel);
+        this._agendaBox.add_actor(agHdrRow);
+
+        let agScroll = new St.ScrollView({ style_class: "fm-agenda-scroll" });
+        agScroll.set_policy(St.PolicyType.NEVER, St.PolicyType.AUTOMATIC);
+        this._agendaListBox = new St.BoxLayout({ vertical: true });
+        agScroll.add_actor(this._agendaListBox);
+        this._agendaBox.add_actor(agScroll);
+        page.add_actor(this._agendaBox);
+
+        // 4. Tautan Pengaturan Tanggal dan Waktu
+        let footer = new St.BoxLayout({ x_align: Clutter.ActorAlign.END });
+        let dtBtn = new St.Button({ label: "Pengaturan Tanggal dan Waktu", style_class: "fm-link-btn", reactive: true, can_focus: true });
+        dtBtn.connect("clicked", () => {
+            this.menu.close();
+            Util.spawnCommandLine("cinnamon-settings calendar");
+        });
+        footer.add_actor(dtBtn);
+        page.add_actor(footer);
+
+        this._renderCalendarGrid();
+        this._renderAgenda14Days();
+        return page;
+    }
+
+    _shiftMonth(delta) {
+        let d = new Date(this._viewYear, this._viewMonth + delta, 1);
+        this._viewYear = d.getFullYear();
+        this._viewMonth = d.getMonth();
+        this._renderCalendarGrid();
+        this._animateActorIn(this._calGridBox, delta > 0 ? 1 : -1);
+    }
+
+    _shiftSelectedDay(deltaDays) {
+        let base = this._selectedDate || new Date();
+        let next = new Date(base.getFullYear(), base.getMonth(), base.getDate() + deltaDays);
+        this._selectedDate = next;
+        this._viewYear = next.getFullYear();
+        this._viewMonth = next.getMonth();
+        this._renderCalendarGrid();
+    }
+
+    _resetToToday() {
+        let now = new Date();
+        this._selectedDate = now;
+        this._viewYear = now.getFullYear();
+        this._viewMonth = now.getMonth();
+        this._renderCalendarGrid();
+        this._renderAgenda14Days();
+    }
+
+    _renderCalendarGrid() {
+        if (!this._calGridBox) {
+            return;
+        }
+        this._calGridBox.destroy_all_children();
+        this._calMonthLabel.set_text(`${FULL_MONTHS[this._viewMonth]} ${this._viewYear}`);
+
+        let mondayStart = (this.weekStart !== "sunday");
+        let showWk = Boolean(this.showWeekNumbers);
+        let dows = mondayStart
+            ? ["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"]
+            : ["Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab"];
+
+        let hdrRow = new St.BoxLayout({ homogeneous: true });
+        if (showWk) {
+            hdrRow.add_actor(new St.Label({ text: "Mg", style_class: "fm-cal-weeknum", x_align: Clutter.ActorAlign.CENTER }));
+        }
+        for (let d of dows) {
+            hdrRow.add_actor(new St.Label({ text: d, style_class: "fm-cal-dow", x_align: Clutter.ActorAlign.CENTER }));
+        }
+        this._calGridBox.add_actor(hdrRow);
+
+        let firstDay = new Date(this._viewYear, this._viewMonth, 1);
+        let startOffset = mondayStart ? ((firstDay.getDay() + 6) % 7) : firstDay.getDay();
+        let gridStart = new Date(this._viewYear, this._viewMonth, 1 - startOffset);
+
+        let today = new Date();
+        let tY = today.getFullYear();
+        let tM = today.getMonth();
+        let tD = today.getDate();
+
+        for (let week = 0; week < 6; week++) {
+            let row = new St.BoxLayout({ homogeneous: true });
+            let rowFirstDate = new Date(gridStart.getFullYear(), gridStart.getMonth(), gridStart.getDate() + week * 7);
+            if (showWk) {
+                row.add_actor(new St.Label({
+                    text: String(getIsoWeekNumber(rowFirstDate)),
+                    style_class: "fm-cal-weeknum",
+                    x_align: Clutter.ActorAlign.CENTER
+                }));
+            }
+            for (let col = 0; col < 7; col++) {
+                let cellDate = new Date(gridStart.getFullYear(), gridStart.getMonth(), gridStart.getDate() + week * 7 + col);
+                let inMonth = (cellDate.getMonth() === this._viewMonth);
+                let isToday = (cellDate.getFullYear() === tY && cellDate.getMonth() === tM && cellDate.getDate() === tD);
+                let dow = cellDate.getDay();
+                let isWeekend = (dow === 0 || dow === 6);
+
+                let isSelected = (this._selectedDate && dateKeyStr(cellDate) === dateKeyStr(this._selectedDate));
+
+                let cls = "fm-cal-cell";
+                if (isToday) {
+                    cls += " fm-cal-today";
+                } else if (isSelected) {
+                    cls += " fm-cal-selected";
+                } else if (!inMonth) {
+                    cls += " fm-cal-other-month";
+                } else if (isWeekend) {
+                    cls += " fm-cal-weekend";
+                }
+
+                let cellBtn = new St.Button({
+                    label: String(cellDate.getDate()),
+                    style_class: cls,
+                    reactive: true,
+                    can_focus: false,
+                    x_align: Clutter.ActorAlign.CENTER
+                });
+                cellBtn.connect("clicked", () => {
+                    this._selectedDate = cellDate;
+                    this._viewYear = cellDate.getFullYear();
+                    this._viewMonth = cellDate.getMonth();
+                    this._renderCalendarGrid();
+                });
+                row.add_actor(cellBtn);
+            }
+            this._calGridBox.add_actor(row);
+        }
+    }
+
+    _renderAgenda14Days() {
+        if (!this._agendaBox || !this._agendaListBox) {
+            return;
+        }
+        this._agendaBox.visible = Boolean(this.showAgenda);
+        if (!this._agendaBox.visible) {
+            return;
+        }
+        this._agendaListBox.destroy_all_children();
+        let now = new Date();
+        for (let i = 0; i < 14; i++) {
+            let d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i);
+            let dow = d.getDay();
+            let isToday = (i === 0);
+            let isWeekend = (dow === 0 || dow === 6);
+
+            let row = new St.BoxLayout({ style_class: "fm-agenda-row", y_align: Clutter.ActorAlign.CENTER });
+            if (isToday) {
+                row.add_actor(new St.Widget({ style_class: "fm-red-dot" }));
+            }
+            let dateCls = "fm-agenda-date" + (isToday ? " fm-agenda-today" : (isWeekend ? " fm-agenda-weekend" : ""));
+            let dateText = `${SHORT_DAYS[dow]}, ${d.getDate()} ${SHORT_MONTHS[d.getMonth()]}`;
+            let evList = this._edsEventsByDay[dateKeyStr(d)] || [];
+            let summaryText = evList.length > 0 ? evList[0] : (isToday ? "Hari ini" : "—");
+            row.add_actor(new St.Label({ text: dateText, style_class: dateCls }));
+            let sumLbl = new St.Label({
+                text: summaryText,
+                style_class: (isToday || evList.length > 0) ? "fm-agenda-today" : "fm-muted",
+                style: "font-size: 8pt;"
+            });
+            sumLbl.clutter_text.ellipsize = 3;
+            row.add_actor(sumLbl);
+            this._agendaListBox.add_actor(row);
+        }
+    }
+
+    _fetchSystemCalendarEvents() {
+        try {
+            let now = new Date();
+            let startSec = Math.floor(new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() / 1000);
+            let endSec = startSec + 14 * 86400;
+            Gio.DBus.session.call(
+                "org.cinnamon.CalendarServer",
+                "/org/cinnamon/CalendarServer",
+                "org.cinnamon.CalendarServer",
+                "GetEvents",
+                new GLib.Variant("(xxb)", [startSec, endSec, false]),
+                new GLib.VariantType("(a(sssbxxa{sv}))"),
+                Gio.DBusCallFlags.NONE,
+                2000,
+                null,
+                (conn, res) => {
+                    try {
+                        let [events] = conn.call_finish(res).deep_unpack();
+                        let byDay = {};
+                        let total = 0;
+                        for (let ev of events) {
+                            let summary = String(ev[1] || "").trim();
+                            let startTs = Number(ev[4] || 0);
+                            if (!summary || !startTs) {
+                                continue;
+                            }
+                            let key = dateKeyStr(new Date(startTs * 1000));
+                            if (!byDay[key]) {
+                                byDay[key] = [];
+                            }
+                            byDay[key].push(summary);
+                            total++;
+                        }
+                        this._edsEventsByDay = byDay;
+                        if (this._agendaStatusLabel) {
+                            this._agendaStatusLabel.set_text(total > 0 ? `${total} acara` : "Tak ada acara");
+                        }
+                        this._renderAgenda14Days();
+                    } catch (e) {
+                        // CalendarServer tidak aktif / tanpa acara
+                    }
+                }
+            );
+        } catch (e) {
+            // Fallback diam ke "Tak ada acara"
+        }
+    }
+
+    _bindNotificationTray() {
+        try {
+            if (Main.messageTray) {
+                this._traySignalId = Main.messageTray.connect("notify-applet-update", (_mtray, notification) => {
+                    this._onNotificationAdded(notification);
+                });
+            }
+        } catch (e) {
+            global.logError(e);
+        }
+        try {
+            this._notifSettings = new Gio.Settings({ schema_id: "org.cinnamon.desktop.notifications" });
+            this._dndSignalId = this._notifSettings.connect("changed::display-notifications", () => {
+                this._syncDndUi();
+            });
+        } catch (e) {
+            this._notifSettings = null;
+        }
+    }
+
+    _onNotificationAdded(notification) {
+        if (!notification || !notification.actor) {
+            return;
+        }
+        if (notification.actor.get_parent()) {
+            notification.actor.unparent();
+        }
+        let existingIdx = this._notifications.indexOf(notification);
+        if (existingIdx !== -1) {
+            if (notification._destroyed) {
+                this._notifications.splice(existingIdx, 1);
+            } else {
+                notification._inNotificationBin = true;
+                if (this._notifBin) {
+                    global.reparentActor(notification.actor, this._notifBin);
+                }
+                if (notification._timeLabel) {
+                    notification._timeLabel.show();
+                }
+            }
+            this._syncNotificationsUI();
+            return;
+        }
+        if (notification._destroyed) {
+            return;
+        }
+
+        notification._inNotificationBin = true;
+        this._notifications.push(notification);
+        notification.actor._parent_container = this._notifBin || null;
+        notification.actor.add_style_class_name("notification-applet-padding");
+        notification.actor.add_style_class_name("fm-notif-item-wrap");
+
+        if (this._notifBin) {
+            this._notifBin.insert_child_at_index(notification.actor, 0);
+        }
+        if (notification._timeLabel) {
+            notification._timeLabel.show();
+        }
+        notification.connect("scrolling-changed", (_n, scrolling) => {
+            this.menu.passEvents = scrolling;
+        });
+        notification.connect("destroy", () => {
+            let idx = this._notifications.indexOf(notification);
+            if (idx !== -1) {
+                this._notifications.splice(idx, 1);
+            }
+            this._syncNotificationsUI();
+        });
+
+        this._syncNotificationsUI();
+    }
+
+    _buildNotificationsPage() {
+        let page = new St.BoxLayout({ vertical: true });
+
+        // Header jumlah + tombol Bersihkan semua
+        let hdr = new St.BoxLayout({ style_class: "fm-notif-header", y_align: Clutter.ActorAlign.CENTER });
+        this._notifCountLabel = new St.Label({
+            text: "Tidak ada pemberitahuan",
+            style_class: "fm-notif-count-label",
+            x_expand: true
+        });
+        this._clearNotifBtn = new St.Button({
+            label: "Bersihkan semua",
+            style_class: "fm-pill-btn",
+            reactive: true,
+            can_focus: true,
+            visible: false
+        });
+        this._clearNotifBtn.connect("clicked", () => this._clearAllNotifications());
+        hdr.add_actor(this._notifCountLabel);
+        hdr.add_actor(this._clearNotifBtn);
+        page.add_actor(hdr);
+
+        // Sakelar Jangan Ganggu (org.cinnamon.desktop.notifications -> display-notifications)
+        let dndRow = new St.BoxLayout({ style_class: "fm-notif-dnd-row", y_align: Clutter.ActorAlign.CENTER });
+        let dndInfo = new St.BoxLayout({ vertical: true, x_expand: true });
+        dndInfo.add_actor(new St.Label({ text: "Jangan ganggu", style: "font-weight: 600; font-size: 9.5pt;" }));
+        dndInfo.add_actor(new St.Label({ text: "Senyapkan banner notifikasi baru", style_class: "fm-muted", style: "font-size: 8pt;" }));
+        this._dndBtn = new St.Button({ label: "Mati", style_class: "fm-dnd-pill", reactive: true, can_focus: true });
+        this._dndBtn.connect("clicked", () => this._toggleDnd());
+        dndRow.add_actor(dndInfo);
+        dndRow.add_actor(this._dndBtn);
+        page.add_actor(dndRow);
+
+        // Daftar Notifikasi (scroll) + Keadaan Kosong
+        this._notifScroll = new St.ScrollView({ style_class: "fm-notif-scroll", x_fill: true, y_fill: true });
+        this._notifScroll.set_policy(St.PolicyType.NEVER, St.PolicyType.AUTOMATIC);
+        let vscroll = this._notifScroll.get_vscroll_bar();
+        if (vscroll) {
+            vscroll.connect("scroll-start", () => { this.menu.passEvents = true; });
+            vscroll.connect("scroll-stop", () => { this.menu.passEvents = false; });
+        }
+        this._notifBin = new St.BoxLayout({ vertical: true, style_class: "fm-notif-bin" });
+        this._notifScroll.add_actor(this._notifBin);
+        page.add_actor(this._notifScroll);
+
+        // Pindahkan notifikasi yang masuk sebelum popup pertama kali dibangun
+        for (let i = this._notifications.length - 1; i >= 0; i--) {
+            let n = this._notifications[i];
+            if (n && n.actor && !n._destroyed) {
+                if (n.actor.get_parent()) {
+                    n.actor.unparent();
+                }
+                n.actor._parent_container = this._notifBin;
+                this._notifBin.add_actor(n.actor);
+            }
+        }
+
+        this._notifEmptyBox = new St.BoxLayout({
+            vertical: true,
+            style_class: "fm-notif-empty",
+            x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.CENTER
+        });
+        this._notifEmptyBox.add_actor(new St.Icon({
+            icon_name: "bell-symbolic",
+            icon_type: St.IconType.SYMBOLIC,
+            icon_size: 28,
+            style_class: "fm-muted"
+        }));
+        this._notifEmptyBox.add_actor(new St.Label({ text: "Tidak ada pemberitahuan", style_class: "fm-muted" }));
+        page.add_actor(this._notifEmptyBox);
+
+        // Tautan Pengaturan Pemberitahuan
+        let footer = new St.BoxLayout({ x_align: Clutter.ActorAlign.END });
+        let settingsBtn = new St.Button({ label: "Pengaturan Pemberitahuan", style_class: "fm-link-btn", reactive: true, can_focus: true });
+        settingsBtn.connect("clicked", () => {
+            this.menu.close();
+            Util.spawnCommandLine("cinnamon-settings notifications");
+        });
+        footer.add_actor(settingsBtn);
+        page.add_actor(footer);
+
+        this._syncDndUi();
+        this._syncNotificationsUI();
+        return page;
+    }
+
+    _syncDndUi() {
+        if (!this._dndBtn || !this._notifSettings) {
+            return;
+        }
+        let dndOn = !this._notifSettings.get_boolean("display-notifications");
+        this._dndBtn.set_label(dndOn ? "Aktif" : "Mati");
+        if (dndOn) {
+            this._dndBtn.add_style_class_name("fm-dnd-pill-on");
+        } else {
+            this._dndBtn.remove_style_class_name("fm-dnd-pill-on");
+        }
+    }
+
+    _toggleDnd() {
+        if (!this._notifSettings) {
+            return;
+        }
+        let cur = this._notifSettings.get_boolean("display-notifications");
+        this._notifSettings.set_boolean("display-notifications", !cur);
+        this._syncDndUi();
+    }
+
+    _syncNotificationsUI() {
+        let count = this._notifications.length;
+        this._setNotificationCount(count);
+        if (!this._popupBuilt || !this._notifCountLabel) {
+            return;
+        }
+        this._notifCountLabel.set_text(count === 0 ? "Tidak ada pemberitahuan" : `${count} pemberitahuan`);
+        this._clearNotifBtn.visible = (count > 0);
+        this._notifScroll.visible = (count > 0);
+        this._notifEmptyBox.visible = (count === 0);
+        this._notifBin.queue_relayout();
+    }
+
+    _refreshNotificationTimestamps() {
+        let now = new Date();
+        for (let n of this._notifications) {
+            if (n && n._timeLabel && n._timestamp) {
+                try {
+                    n._timeLabel.clutter_text.set_text(formatRelativeTimeId(n._timestamp, now));
+                } catch (e) {
+                    // Abaikan bila struktur internal notifikasi berbeda
+                }
+            }
+        }
+    }
+
+    _clearAllNotifications() {
+        for (let i = this._notifications.length - 1; i >= 0; i--) {
+            let n = this._notifications[i];
+            if (n) {
+                if (this._notifBin && n.actor && n.actor.get_parent() === this._notifBin) {
+                    this._notifBin.remove_actor(n.actor);
+                }
+                n.destroy(NotificationDestroyedReason.DISMISSED);
+            }
+        }
+        this._notifications = [];
+        this._syncNotificationsUI();
+    }
+
+    // =========================================================================
+    // Halaman 2: Media Putar (MPRIS D-Bus + Lirik ~/.cache/flowmint/now.json)
+    // =========================================================================
+    _buildMediaPage() {
+        let page = new St.BoxLayout({ vertical: true });
+
+        this._playerPillsBox = new St.BoxLayout({ style_class: "fm-player-pills", visible: false });
+        page.add_actor(this._playerPillsBox);
+
+        this._mediaCard = new St.BoxLayout({ vertical: true, style_class: "fm-media-card", visible: false });
+
+        let topRow = new St.BoxLayout({ y_align: Clutter.ActorAlign.CENTER });
+        this._mediaArtBox = new St.Bin({ style_class: "fm-media-art-box", x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER });
+        this._mediaArtIcon = new St.Icon({ icon_name: "audio-x-generic-symbolic", icon_type: St.IconType.SYMBOLIC, icon_size: 32, style_class: "fm-muted" });
+        this._mediaArtBox.set_child(this._mediaArtIcon);
+
+        let metaCol = new St.BoxLayout({ vertical: true, x_expand: true });
+        this._mediaTitleLabel = new St.Label({ text: "—", style_class: "fm-media-title" });
+        this._mediaTitleLabel.clutter_text.ellipsize = 3; // Pango.EllipsizeMode.END
+        this._mediaArtistLabel = new St.Label({ text: "—", style_class: "fm-media-artist" });
+        this._mediaArtistLabel.clutter_text.ellipsize = 3;
+        this._mediaLyricLabel = new St.Label({ text: "♪", style_class: "fm-media-lyric fm-muted" });
+        this._mediaLyricLabel.clutter_text.ellipsize = 3;
+        metaCol.add_actor(this._mediaTitleLabel);
+        metaCol.add_actor(this._mediaArtistLabel);
+        metaCol.add_actor(this._mediaLyricLabel);
+
+        topRow.add_actor(this._mediaArtBox);
+        topRow.add_actor(metaCol);
+        this._mediaCard.add_actor(topRow);
+
+        // Bilah progres (geser bila Slider tersedia)
+        if (Slider && Slider.Slider) {
+            this._mediaSlider = new Slider.Slider(0);
+            this._mediaSlider.connect("drag-begin", () => { this._mediaDragging = true; });
+            this._mediaSlider.connect("drag-end", () => {
+                this._mediaDragging = false;
+                this._seekMediaFraction(this._mediaSlider.value);
+            });
+            this._mediaSlider.connect("value-changed", (_s, val) => {
+                if (!this._mediaDragging && this._mediaState && this._mediaState.lengthUsec > 0) {
+                    let curSec = Math.floor((val * this._mediaState.lengthUsec) / 1000000);
+                    this._mediaPosLabel.set_text(formatMediaTime(curSec));
+                }
+            });
+            this._mediaCard.add_actor(this._mediaSlider.actor);
+        } else {
+            this._mediaSlider = null;
+        }
+
+        let timeRow = new St.BoxLayout({ style_class: "fm-media-time-row" });
+        this._mediaPosLabel = new St.Label({ text: "0:00", x_expand: true });
+        this._mediaDurLabel = new St.Label({ text: "0:00" });
+        timeRow.add_actor(this._mediaPosLabel);
+        timeRow.add_actor(this._mediaDurLabel);
+        this._mediaCard.add_actor(timeRow);
+
+        // Tombol kontrol: Sebelumnya, Putar/Jeda, Berikutnya
+        let ctrls = new St.BoxLayout({ style_class: "fm-media-controls", x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER });
+
+        let prevBtn = new St.Button({ style_class: "fm-media-ctrl-btn", reactive: true, can_focus: true });
+        prevBtn.set_child(new St.Icon({ icon_name: "media-skip-backward-symbolic", icon_type: St.IconType.SYMBOLIC, icon_size: 16 }));
+        prevBtn.connect("clicked", () => this._callPlayerMethod("Previous"));
+
+        this._playPauseBtn = new St.Button({ style_class: "fm-media-play-btn", reactive: true, can_focus: true });
+        this._playPauseIcon = new St.Icon({ icon_name: "media-playback-start-symbolic", icon_type: St.IconType.SYMBOLIC, icon_size: 18 });
+        this._playPauseBtn.set_child(this._playPauseIcon);
+        this._playPauseBtn.connect("clicked", () => this._callPlayerMethod("PlayPause"));
+
+        let nextBtn = new St.Button({ style_class: "fm-media-ctrl-btn", reactive: true, can_focus: true });
+        nextBtn.set_child(new St.Icon({ icon_name: "media-skip-forward-symbolic", icon_type: St.IconType.SYMBOLIC, icon_size: 16 }));
+        nextBtn.connect("clicked", () => this._callPlayerMethod("Next"));
+
+        ctrls.add_actor(prevBtn);
+        ctrls.add_actor(this._playPauseBtn);
+        ctrls.add_actor(nextBtn);
+        this._mediaCard.add_actor(ctrls);
+
+        this._mediaEmptyBox = new St.BoxLayout({
+            vertical: true,
+            style_class: "fm-media-empty",
+            x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.CENTER
+        });
+        this._mediaEmptyBox.add_actor(new St.Icon({ icon_name: "audio-x-generic-symbolic", icon_type: St.IconType.SYMBOLIC, icon_size: 28, style_class: "fm-muted" }));
+        this._mediaEmptyBox.add_actor(new St.Label({ text: "Tidak ada media yang diputar", style_class: "fm-muted" }));
+
+        page.add_actor(this._mediaCard);
+        page.add_actor(this._mediaEmptyBox);
+
+        this._initMediaListeners();
+        this._initLyricMonitor();
+        this._discoverMprisPlayers();
+        return page;
+    }
+
+    _initMediaListeners() {
+        try {
+            this._dbusNameSubId = Gio.DBus.session.signal_subscribe(
+                "org.freedesktop.DBus",
+                "org.freedesktop.DBus",
+                "NameOwnerChanged",
+                "/org/freedesktop/DBus",
+                null,
+                Gio.DBusCallFlags.NONE,
+                (_conn, _sender, _path, _iface, _signal, params) => {
+                    try {
+                        let [name] = params.deep_unpack();
+                        if (name && name.startsWith("org.mpris.MediaPlayer2.")) {
+                            this._discoverMprisPlayers();
+                        }
+                    } catch (e) {
+                        // Abaikan
+                    }
+                }
+            );
+            this._dbusPropSubId = Gio.DBus.session.signal_subscribe(
+                null,
+                "org.freedesktop.DBus.Properties",
+                "PropertiesChanged",
+                "/org/mpris/MediaPlayer2",
+                "org.mpris.MediaPlayer2.Player",
+                Gio.DBusCallFlags.NONE,
+                (_conn, sender) => {
+                    if (this._selectedPlayer) {
+                        this._refreshMediaProperties(this._selectedPlayer);
+                    } else if (sender) {
+                        this._discoverMprisPlayers();
+                    }
+                }
+            );
+        } catch (e) {
+            global.logError(e);
+        }
+    }
+
+    _discoverMprisPlayers() {
+        try {
+            Gio.DBus.session.call(
+                "org.freedesktop.DBus",
+                "/org/freedesktop/DBus",
+                "org.freedesktop.DBus",
+                "ListNames",
+                null,
+                new GLib.VariantType("(as)"),
+                Gio.DBusCallFlags.NONE,
+                2000,
+                null,
+                (conn, res) => {
+                    try {
+                        let [names] = conn.call_finish(res).deep_unpack();
+                        this._mprisPlayers = names.filter(n => n.startsWith("org.mpris.MediaPlayer2."));
+                        if (this._mprisPlayers.length === 0) {
+                            this._selectedPlayer = null;
+                            this._mediaState = null;
+                            this._renderMediaState();
+                            return;
+                        }
+                        if (!this._selectedPlayer || this._mprisPlayers.indexOf(this._selectedPlayer) === -1) {
+                            this._selectedPlayer = this._mprisPlayers[0];
+                        }
+                        this._renderPlayerPills();
+                        this._refreshMediaProperties(this._selectedPlayer);
+                    } catch (e) {
+                        // Abaikan
+                    }
+                }
+            );
+        } catch (e) {
+            // Abaikan
+        }
+    }
+
+    _renderPlayerPills() {
+        if (!this._playerPillsBox) {
+            return;
+        }
+        this._playerPillsBox.destroy_all_children();
+        this._playerPillsBox.visible = (this._mprisPlayers.length > 1);
+        if (!this._playerPillsBox.visible) {
+            return;
+        }
+        for (let bus of this._mprisPlayers) {
+            let pill = new St.Button({
+                label: friendlyPlayerName(bus),
+                style_class: "fm-player-pill" + (bus === this._selectedPlayer ? " fm-player-pill-active" : ""),
+                reactive: true,
+                can_focus: true
+            });
+            pill.connect("clicked", () => {
+                this._selectedPlayer = bus;
+                this._renderPlayerPills();
+                this._refreshMediaProperties(bus);
+            });
+            this._playerPillsBox.add_actor(pill);
+        }
+    }
+
+    _refreshMediaProperties(busName) {
+        if (!busName) {
+            return;
+        }
+        try {
+            Gio.DBus.session.call(
+                busName,
+                "/org/mpris/MediaPlayer2",
+                "org.freedesktop.DBus.Properties",
+                "GetAll",
+                new GLib.Variant("(s)", ["org.mpris.MediaPlayer2.Player"]),
+                new GLib.VariantType("(a{sv})"),
+                Gio.DBusCallFlags.NONE,
+                2000,
+                null,
+                (conn, res) => {
+                    try {
+                        let [props] = conn.call_finish(res).deep_unpack();
+                        let meta = props.Metadata ? props.Metadata.deep_unpack() : {};
+                        let unpack = (v) => (v && typeof v.deep_unpack === "function") ? v.deep_unpack() : v;
+
+                        let title = unpack(meta["xesam:title"]) || "Tanpa Judul";
+                        let artists = unpack(meta["xesam:artist"]);
+                        let artist = Array.isArray(artists) ? artists.join(", ") : String(artists || "");
+                        let artUrl = String(unpack(meta["mpris:artUrl"]) || "");
+                        let trackId = String(unpack(meta["mpris:trackid"]) || "");
+                        let lengthUsec = Number(unpack(meta["mpris:length"]) || 0);
+                        let posUsec = Number(props.Position ? props.Position.deep_unpack() : 0);
+                        let status = String(props.PlaybackStatus ? props.PlaybackStatus.deep_unpack() : "Stopped");
+
+                        this._mediaState = { status, title, artist, artUrl, trackId, lengthUsec, posUsec };
+                        this._renderMediaState();
+                        this._updateMediaProgressTimer();
+                    } catch (e) {
+                        // Pemutar kemungkinan sudah tertutup
+                    }
+                }
+            );
+        } catch (e) {
+            // Abaikan
+        }
+    }
+
+    _queryMediaPosition() {
+        if (!this._selectedPlayer || this._mediaDragging) {
+            return;
+        }
+        try {
+            Gio.DBus.session.call(
+                this._selectedPlayer,
+                "/org/mpris/MediaPlayer2",
+                "org.freedesktop.DBus.Properties",
+                "Get",
+                new GLib.Variant("(ss)", ["org.mpris.MediaPlayer2.Player", "Position"]),
+                new GLib.VariantType("(v)"),
+                Gio.DBusCallFlags.NONE,
+                1500,
+                null,
+                (conn, res) => {
+                    try {
+                        let [val] = conn.call_finish(res).deep_unpack();
+                        let posUsec = Number(typeof val.deep_unpack === "function" ? val.deep_unpack() : val) || 0;
+                        if (this._mediaState) {
+                            this._mediaState.posUsec = posUsec;
+                            this._renderMediaPositionOnly();
+                        }
+                    } catch (e) {
+                        // Abaikan
+                    }
+                }
+            );
+        } catch (e) {
+            // Abaikan
+        }
+    }
+
+    _updateMediaProgressTimer() {
+        let shouldRun = Boolean(this.menu && this.menu.isOpen && this._activePage === "media" && this._selectedPlayer);
+        if (shouldRun && !this._mediaProgressTimerId) {
+            this._queryMediaPosition();
+            this._mediaProgressTimerId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 1, () => {
+                if (!this.menu.isOpen || this._activePage !== "media" || !this._selectedPlayer) {
+                    this._mediaProgressTimerId = 0;
+                    return GLib.SOURCE_REMOVE;
+                }
+                this._queryMediaPosition();
+                return GLib.SOURCE_CONTINUE;
+            });
+        } else if (!shouldRun && this._mediaProgressTimerId) {
+            GLib.source_remove(this._mediaProgressTimerId);
+            this._mediaProgressTimerId = 0;
+        }
+    }
+
+    _renderMediaPositionOnly() {
+        if (!this._mediaState) {
+            return;
+        }
+        let len = this._mediaState.lengthUsec || 0;
+        let pos = this._mediaState.posUsec || 0;
+        this._mediaPosLabel.set_text(formatMediaTime(pos / 1000000));
+        this._mediaDurLabel.set_text(len > 0 ? formatMediaTime(len / 1000000) : "0:00");
+        if (this._mediaSlider && !this._mediaDragging) {
+            this._mediaSlider.setValue(len > 0 ? Math.max(0, Math.min(1, pos / len)) : 0);
+        }
+    }
+
+    _renderMediaState() {
+        if (!this._mediaCard || !this._mediaEmptyBox) {
+            return;
+        }
+        let st = this._mediaState;
+        let hasMedia = Boolean(st && this._selectedPlayer);
+        this._mediaCard.visible = hasMedia;
+        this._mediaEmptyBox.visible = !hasMedia;
+        if (!hasMedia) {
+            this._renderPlayerPills();
+            return;
+        }
+
+        this._mediaTitleLabel.set_text(st.title || "Tanpa Judul");
+        this._mediaArtistLabel.set_text(st.artist || friendlyPlayerName(this._selectedPlayer));
+        this._playPauseIcon.set_icon_name(
+            st.status === "Playing" ? "media-playback-pause-symbolic" : "media-playback-start-symbolic"
+        );
+
+        // Sampul album lokal (file://) atau ikon musik bawaan
+        if (st.artUrl && st.artUrl.startsWith("file://")) {
+            let filePath = st.artUrl.replace(/^file:\/\//, "");
+            try {
+                let gfile = Gio.File.new_for_path(decodeURIComponent(filePath));
+                this._mediaArtBox.set_child(new St.Icon({
+                    gicon: new Gio.FileIcon({ file: gfile }),
+                    icon_size: 68
+                }));
+            } catch (e) {
+                this._mediaArtBox.set_child(this._mediaArtIcon);
+            }
+        } else {
+            this._mediaArtBox.set_child(this._mediaArtIcon);
+        }
+
+        this._renderMediaPositionOnly();
+        this._readLyricsFile();
+    }
+
+    _seekMediaFraction(frac) {
+        if (!this._selectedPlayer || !this._mediaState || !(this._mediaState.lengthUsec > 0)) {
+            return;
+        }
+        let targetUsec = Math.floor(Math.max(0, Math.min(1, frac)) * this._mediaState.lengthUsec);
+        let trackPath = this._mediaState.trackId || "/org/mpris/MediaPlayer2/TrackList/NoTrack";
+        try {
+            Gio.DBus.session.call(
+                this._selectedPlayer,
+                "/org/mpris/MediaPlayer2",
+                "org.mpris.MediaPlayer2.Player",
+                "SetPosition",
+                new GLib.Variant("(ox)", [trackPath, targetUsec]),
+                null,
+                Gio.DBusCallFlags.NONE,
+                1500,
+                null,
+                null
+            );
+            this._mediaState.posUsec = targetUsec;
+            this._renderMediaPositionOnly();
+        } catch (e) {
+            // Abaikan
+        }
+    }
+
+    _callPlayerMethod(method) {
+        if (!this._selectedPlayer) {
+            return;
+        }
+        try {
+            Gio.DBus.session.call(
+                this._selectedPlayer,
+                "/org/mpris/MediaPlayer2",
+                "org.mpris.MediaPlayer2.Player",
+                method,
+                null,
+                null,
+                Gio.DBusCallFlags.NONE,
+                1500,
+                null,
+                () => this._refreshMediaProperties(this._selectedPlayer)
+            );
+        } catch (e) {
+            // Abaikan
+        }
+    }
+
+    _initLyricMonitor() {
+        let nowPath = GLib.get_home_dir() + "/.cache/flowmint/now.json";
+        try {
+            let file = Gio.File.new_for_path(nowPath);
+            this._lyricMonitor = file.monitor_file(Gio.FileMonitorFlags.NONE, null);
+            this._lyricMonId = this._lyricMonitor.connect("changed", (_mon, _f, _o, evType) => {
+                if (evType === Gio.FileMonitorEvent.CHANGED || evType === Gio.FileMonitorEvent.CREATED || evType === Gio.FileMonitorEvent.CHANGES_DONE_HINT) {
+                    this._readLyricsFile();
+                }
+            });
+        } catch (e) {
+            this._lyricMonitor = null;
+        }
+        this._readLyricsFile();
+    }
+
+    _readLyricsFile() {
+        if (!this._mediaLyricLabel) {
+            return;
+        }
+        let nowPath = GLib.get_home_dir() + "/.cache/flowmint/now.json";
+        try {
+            let [ok, bytes] = GLib.file_get_contents(nowPath);
+            if (ok) {
+                let raw = (typeof imports.byteArray !== "undefined") ? imports.byteArray.toString(bytes) : String(bytes);
+                let parsed = parseLyricsNowJson(raw);
+                this._mediaLyricLabel.set_text(parsed.text);
+                if (parsed.muted) {
+                    this._mediaLyricLabel.add_style_class_name("fm-muted");
+                } else {
+                    this._mediaLyricLabel.remove_style_class_name("fm-muted");
+                }
+                return;
+            }
+        } catch (e) {
+            // File belum ada
+        }
+        this._mediaLyricLabel.set_text("♪");
+        this._mediaLyricLabel.add_style_class_name("fm-muted");
+    }
+
+    _onSettingsChanged() {
+        this._applyFontSizes();
+        this._updateClockText();
+        if (this._popupBuilt) {
+            this._renderCalendarGrid();
+            this._renderAgenda14Days();
+        }
+    }
+
+    on_applet_removed_from_panel() {
+        if (this._minuteTimerId) {
+            GLib.source_remove(this._minuteTimerId);
+            this._minuteTimerId = 0;
+        }
+        if (this._mediaProgressTimerId) {
+            GLib.source_remove(this._mediaProgressTimerId);
+            this._mediaProgressTimerId = 0;
+        }
+        if (this._dbusNameSubId) {
+            try { Gio.DBus.session.signal_unsubscribe(this._dbusNameSubId); } catch (e) {}
+            this._dbusNameSubId = 0;
+        }
+        if (this._dbusPropSubId) {
+            try { Gio.DBus.session.signal_unsubscribe(this._dbusPropSubId); } catch (e) {}
+            this._dbusPropSubId = 0;
+        }
+        if (this._lyricMonitor) {
+            try {
+                if (this._lyricMonId) {
+                    this._lyricMonitor.disconnect(this._lyricMonId);
+                }
+                this._lyricMonitor.cancel();
+            } catch (e) {}
+            this._lyricMonitor = null;
+            this._lyricMonId = 0;
+        }
+        if (this._ecoMonitor) {
+            try {
+                if (this._ecoMonId) {
+                    this._ecoMonitor.disconnect(this._ecoMonId);
+                }
+                this._ecoMonitor.cancel();
+            } catch (e) {}
+            this._ecoMonitor = null;
+            this._ecoMonId = 0;
+        }
+        if (this._traySignalId && Main.messageTray) {
+            try {
+                Main.messageTray.disconnect(this._traySignalId);
+            } catch (e) {
+                // Abaikan
+            }
+            this._traySignalId = 0;
+        }
+        if (this._dndSignalId && this._notifSettings) {
+            try {
+                this._notifSettings.disconnect(this._dndSignalId);
+            } catch (e) {
+                // Abaikan
+            }
+            this._dndSignalId = 0;
+        }
+        if (this._upClient && this._upSignalId) {
+            try {
+                this._upClient.disconnect(this._upSignalId);
+            } catch (e) {
+                // Abaikan bila sinyal sudah terlepas
+            }
+            this._upSignalId = 0;
+        }
+        if (this._powerMenu) {
+            this._powerMenu.destroy();
+            this._powerMenu = null;
+        }
+        this.settings.finalize();
+    }
+}
+
+function main(metadata, orientation, panel_height, instance_id) {
+    return new FlowMintClockHubApplet(metadata, orientation, panel_height, instance_id);
+}

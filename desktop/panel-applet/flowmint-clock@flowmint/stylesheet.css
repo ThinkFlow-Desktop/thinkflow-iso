@@ -1,0 +1,573 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* FlowMint Clock Hub — Identitas visual hitam-merah (#E2231A) + JetBrains Mono */
+
+/* Panel atas: tanpa latar belakang kaca, menyatu penuh dengan panel (maks 30 px) */
+.fm-clock-hub {
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
+    spacing: 6px;
+    padding: 0 4px;
+}
+
+.fm-power-btn,
+.fm-clock-btn,
+.fm-notif-btn {
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
+    border-radius: 6px;
+    padding: 0 4px;
+    color: #F2F2F2;
+    transition-duration: 120ms;
+}
+
+.fm-power-btn:hover {
+    background-color: transparent;
+    color: #E2231A;
+}
+
+.fm-clock-btn:hover .fm-clock-time,
+.fm-notif-btn:hover {
+    background-color: transparent;
+    color: #FFFFFF;
+}
+
+.fm-clock-stack {
+    spacing: 0px;
+    padding: 0px;
+    margin: 0px;
+}
+
+.fm-clock-time {
+    font-family: "JetBrains Mono", monospace;
+    font-weight: 700;
+    color: #F2F2F2;
+    padding: 0px;
+    margin: 0px;
+}
+
+.fm-clock-date {
+    font-family: "JetBrains Mono", monospace;
+    color: #9A9A9E;
+    padding: 0px;
+    margin: 0px;
+}
+
+.fm-notif-badge {
+    background-color: #E2231A;
+    color: #FFFFFF;
+    border-radius: 999px;
+    padding: 0px 5px;
+    font-family: "JetBrains Mono", monospace;
+    font-size: 7.5pt;
+    font-weight: 700;
+}
+
+/* Menu Daya */
+.fm-power-menu {
+    background-color: rgba(11, 11, 12, 0.94);
+    border: 1px solid #2A2A2D;
+    border-radius: 12px;
+    padding: 6px;
+    color: #F2F2F2;
+}
+
+.fm-power-menu .popup-menu-item {
+    border-radius: 8px;
+    padding: 6px 10px;
+}
+
+.fm-power-menu .popup-menu-item:active {
+    background-color: rgba(226, 35, 26, 0.22);
+    color: #FFFFFF;
+}
+
+.fm-power-menu-eco {
+    background-color: #0B0B0C;
+    transition-duration: 0ms;
+}
+
+/* Popup Kapsul 3 Halaman (sudut melengkung penuh, tanpa kesan kaku) */
+.fm-hub-menu {
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
+    padding: 0px;
+}
+
+.fm-hub-popup {
+    background-color: rgba(11, 11, 12, 0.92);
+    border: 1px solid #2A2A2D;
+    border-radius: 20px;
+    padding: 14px;
+    color: #F2F2F2;
+    width: 460px;
+    spacing: 12px;
+}
+
+.fm-hub-popup-eco {
+    background-color: #0B0B0C;
+    transition-duration: 0ms;
+}
+
+.fm-nav-row {
+    spacing: 8px;
+}
+
+.fm-nav-arrow {
+    background-color: #161618;
+    border: 1px solid #2A2A2D;
+    border-radius: 999px;
+    width: 28px;
+    height: 28px;
+    color: #F2F2F2;
+    transition-duration: 140ms;
+}
+
+.fm-nav-arrow:hover {
+    border-color: rgba(226, 35, 26, 0.65);
+    background-color: rgba(226, 35, 26, 0.14);
+}
+
+.fm-seg-bar {
+    background-color: #161618;
+    border: 1px solid #2A2A2D;
+    border-radius: 999px;
+    padding: 3px;
+    spacing: 4px;
+}
+
+.fm-seg-btn {
+    border-radius: 999px;
+    padding: 5px 12px;
+    border: 1px solid transparent;
+    color: #9A9A9E;
+    font-weight: 600;
+    font-size: 9pt;
+    transition-duration: 140ms;
+}
+
+.fm-seg-btn:hover {
+    color: #F2F2F2;
+}
+
+.fm-seg-active {
+    background-color: #0B0B0C;
+    border: 1px solid rgba(226, 35, 26, 0.65);
+    color: #F2F2F2;
+}
+
+.fm-seg-inner {
+    spacing: 6px;
+}
+
+.fm-red-dot {
+    background-color: #E2231A;
+    border-radius: 999px;
+    width: 6px;
+    height: 6px;
+}
+
+/* Halaman 1: Jam Hero & Kalender Bulanan */
+.fm-clock-hero-card {
+    background-color: #161618;
+    border: 1px solid #2A2A2D;
+    border-radius: 16px;
+    padding: 12px 14px;
+}
+
+.fm-hero-time {
+    font-family: "JetBrains Mono", monospace;
+    font-size: 22pt;
+    font-weight: 700;
+    color: #F2F2F2;
+}
+
+.fm-hero-date {
+    font-size: 9.5pt;
+    color: #9A9A9E;
+}
+
+.fm-pill-btn {
+    background-color: #0B0B0C;
+    border: 1px solid #2A2A2D;
+    border-radius: 999px;
+    padding: 4px 12px;
+    font-family: "JetBrains Mono", monospace;
+    font-size: 8.5pt;
+    color: #F2F2F2;
+    transition-duration: 140ms;
+}
+
+.fm-pill-btn:hover {
+    border-color: rgba(226, 35, 26, 0.70);
+    background-color: rgba(226, 35, 26, 0.16);
+}
+
+.fm-cal-card {
+    background-color: #161618;
+    border: 1px solid #2A2A2D;
+    border-radius: 16px;
+    padding: 12px;
+    spacing: 8px;
+}
+
+.fm-cal-month-title {
+    font-weight: 700;
+    font-size: 10.5pt;
+    color: #F2F2F2;
+}
+
+.fm-cal-dow {
+    font-family: "JetBrains Mono", monospace;
+    font-size: 8pt;
+    color: #9A9A9E;
+    padding: 3px 0;
+}
+
+.fm-cal-weeknum {
+    font-family: "JetBrains Mono", monospace;
+    font-size: 7.5pt;
+    color: #6B6B72;
+    padding: 4px 4px;
+}
+
+.fm-cal-cell {
+    border-radius: 10px;
+    padding: 5px 2px;
+    font-family: "JetBrains Mono", monospace;
+    font-size: 9pt;
+    color: #F2F2F2;
+    transition-duration: 100ms;
+}
+
+.fm-cal-cell:hover {
+    background-color: rgba(255, 255, 255, 0.07);
+}
+
+.fm-cal-today {
+    background-color: #E2231A;
+    color: #FFFFFF;
+    border-radius: 10px;
+    font-weight: 700;
+}
+
+.fm-cal-today:hover {
+    background-color: #C81E16;
+}
+
+.fm-cal-selected {
+    border: 1px solid rgba(226, 35, 26, 0.85);
+    background-color: rgba(226, 35, 26, 0.16);
+    color: #FFFFFF;
+    border-radius: 10px;
+}
+
+.fm-cal-weekend {
+    color: #9A9A9E;
+}
+
+.fm-cal-other-month {
+    color: rgba(154, 154, 158, 0.35);
+}
+
+/* Agenda 14 Hari */
+.fm-agenda-box {
+    background-color: #161618;
+    border: 1px solid #2A2A2D;
+    border-radius: 16px;
+    padding: 10px 12px;
+    spacing: 6px;
+}
+
+.fm-agenda-header {
+    font-family: "JetBrains Mono", monospace;
+    font-size: 8pt;
+    font-weight: 700;
+    color: #9A9A9E;
+}
+
+.fm-agenda-scroll {
+    max-height: 120px;
+}
+
+.fm-agenda-row {
+    spacing: 8px;
+    padding: 2px 4px;
+    border-radius: 8px;
+}
+
+.fm-agenda-date {
+    font-family: "JetBrains Mono", monospace;
+    font-size: 8.5pt;
+    color: #F2F2F2;
+    min-width: 96px;
+}
+
+.fm-agenda-today {
+    color: #E2231A;
+    font-weight: 700;
+}
+
+.fm-agenda-weekend {
+    color: #9A9A9E;
+}
+
+.fm-link-btn {
+    border-radius: 999px;
+    padding: 4px 10px;
+    color: #9A9A9E;
+    font-size: 8.5pt;
+    transition-duration: 120ms;
+}
+
+.fm-link-btn:hover {
+    color: #F2F2F2;
+    background-color: rgba(255, 255, 255, 0.06);
+}
+
+.fm-placeholder-card {
+    background-color: #161618;
+    border: 1px solid #2A2A2D;
+    border-radius: 16px;
+    padding: 24px 16px;
+}
+
+/* Halaman 3: Notifikasi */
+.fm-notif-header {
+    spacing: 8px;
+}
+
+.fm-notif-count-label {
+    font-weight: 700;
+    font-size: 10pt;
+    color: #F2F2F2;
+}
+
+.fm-notif-dnd-row {
+    background-color: #161618;
+    border: 1px solid #2A2A2D;
+    border-radius: 14px;
+    padding: 8px 12px;
+    spacing: 8px;
+}
+
+.fm-dnd-pill {
+    background-color: #0B0B0C;
+    border: 1px solid #2A2A2D;
+    border-radius: 999px;
+    padding: 3px 10px;
+    font-family: "JetBrains Mono", monospace;
+    font-size: 8pt;
+    color: #9A9A9E;
+    transition-duration: 140ms;
+}
+
+.fm-dnd-pill-on {
+    background-color: #E2231A;
+    border-color: #E2231A;
+    color: #FFFFFF;
+    font-weight: 700;
+}
+
+.fm-notif-scroll {
+    max-height: 310px;
+}
+
+.fm-notif-bin {
+    spacing: 8px;
+}
+
+.fm-notif-item-wrap {
+    background-color: #161618;
+    border: 1px solid #2A2A2D;
+    border-radius: 14px;
+    padding: 8px 10px;
+}
+
+.fm-notif-empty {
+    background-color: #161618;
+    border: 1px solid #2A2A2D;
+    border-radius: 16px;
+    padding: 28px 16px;
+    spacing: 8px;
+}
+
+/* Halaman 2: Media Putar */
+.fm-player-pills {
+    spacing: 6px;
+}
+
+.fm-player-pill {
+    background-color: #0B0B0C;
+    border: 1px solid #2A2A2D;
+    border-radius: 999px;
+    padding: 3px 10px;
+    font-size: 8pt;
+    color: #9A9A9E;
+    transition-duration: 120ms;
+}
+
+.fm-player-pill-active {
+    border-color: rgba(226, 35, 26, 0.70);
+    color: #FFFFFF;
+}
+
+.fm-media-card {
+    background-color: #161618;
+    border: 1px solid #2A2A2D;
+    border-radius: 16px;
+    padding: 14px;
+    spacing: 12px;
+}
+
+.fm-media-art-box {
+    background-color: #0B0B0C;
+    border: 1px solid #2A2A2D;
+    border-radius: 12px;
+    width: 72px;
+    height: 72px;
+}
+
+.fm-media-title {
+    font-weight: 700;
+    font-size: 10.5pt;
+    color: #F2F2F2;
+}
+
+.fm-media-artist {
+    font-size: 9pt;
+    color: #9A9A9E;
+}
+
+.fm-media-lyric {
+    font-family: "JetBrains Mono", monospace;
+    font-size: 8.5pt;
+    color: #F2F2F2;
+}
+
+.fm-media-time-row {
+    font-family: "JetBrains Mono", monospace;
+    font-size: 8pt;
+    color: #9A9A9E;
+}
+
+.fm-media-controls {
+    spacing: 14px;
+}
+
+.fm-media-ctrl-btn {
+    background-color: #0B0B0C;
+    border: 1px solid #2A2A2D;
+    border-radius: 999px;
+    width: 34px;
+    height: 34px;
+    color: #F2F2F2;
+    transition-duration: 120ms;
+}
+
+.fm-media-ctrl-btn:hover {
+    border-color: rgba(226, 35, 26, 0.65);
+    background-color: rgba(226, 35, 26, 0.14);
+}
+
+.fm-media-play-btn {
+    background-color: #E2231A;
+    border: 1px solid #E2231A;
+    border-radius: 999px;
+    width: 42px;
+    height: 42px;
+    color: #FFFFFF;
+    transition-duration: 120ms;
+}
+
+.fm-media-play-btn:hover {
+    background-color: #C81E16;
+}
+
+.fm-media-empty {
+    background-color: #161618;
+    border: 1px solid #2A2A2D;
+    border-radius: 16px;
+    padding: 28px 16px;
+    spacing: 8px;
+}
+
+.fm-muted {
+    color: #9A9A9E;
+}
+
+/* Popup Kapsul */
+.fm-hub-popup {
+    background-color: rgba(11, 11, 12, 0.90);
+    border: 1px solid #2A2A2D;
+    border-radius: 18px;
+    padding: 14px;
+    color: #F2F2F2;
+    width: 460px;
+}
+
+.fm-hub-popup-eco {
+    background-color: #0B0B0C;
+    transition-duration: 0ms;
+}
+
+.fm-seg-bar {
+    background-color: #161618;
+    border: 1px solid #2A2A2D;
+    border-radius: 999px;
+    padding: 3px;
+    spacing: 4px;
+}
+
+.fm-seg-btn {
+    border-radius: 999px;
+    padding: 5px 12px;
+    border: 1px solid transparent;
+    color: #9A9A9E;
+    font-weight: 600;
+    spacing: 6px;
+}
+
+.fm-seg-btn:hover {
+    color: #F2F2F2;
+}
+
+.fm-seg-active {
+    background-color: #161618;
+    border: 1px solid rgba(226, 35, 26, 0.65);
+    color: #F2F2F2;
+}
+
+.fm-red-dot {
+    background-color: #E2231A;
+    border-radius: 999px;
+    width: 6px;
+    height: 6px;
+}
+
+/* Kalender, Notifikasi, & Media (kerangka awal) */
+.fm-cal-today {
+    background-color: #E2231A;
+    color: #FFFFFF;
+    border-radius: 8px;
+    font-weight: 700;
+}
+
+.fm-cal-weekend {
+    color: #9A9A9E;
+}
+
+.fm-notif-card,
+.fm-media-card,
+.fm-agenda-box {
+    background-color: #161618;
+    border: 1px solid #2A2A2D;
+    border-radius: 12px;
+    padding: 10px 12px;
+}
+
+.fm-muted {
+    color: #9A9A9E;
+}

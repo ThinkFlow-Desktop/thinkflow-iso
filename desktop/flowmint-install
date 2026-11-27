@@ -289,8 +289,10 @@ def _install() -> None:
         _save(state)
 
     _stop_legacy_conky(state)
-    for name in ("left.conf", "agenda.conf", "media.conf", "stats.py", "agenda.py", "media.py"):
+    for name in ("left.conf", "stats.py"):
         _install_file(state, ROOT / "desktop/conky" / name, CONFIG_DIR / name)
+    for dead_name in ("agenda.conf", "media.conf", "agenda.py", "media.py"):
+        (CONFIG_DIR / dead_name).unlink(missing_ok=True)
     _install_file(state, ROOT / "desktop/flowmint-desktop", BIN_DIR / "flowmint-desktop")
     _install_file(state, ROOT / "desktop/flowmint-eco", BIN_DIR / "flowmint-eco")
     _install_file(state, ROOT / "desktop/flowmint-viz", BIN_DIR / "flowmint-viz")
