@@ -124,19 +124,19 @@
     background-color: rgba(11, 11, 12, 0.95);
     border: 1px solid #2A2A2D;
     border-radius: 18px;
-    padding: 14px;
+    padding: 12px 14px;
     margin: 6px;
     color: #F2F2F2;
-    width: 440px;
-    max-width: 440px;
-    spacing: 12px;
+    width: 468px;
+    max-width: 468px;
+    spacing: 10px;
     box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
 }
 
 .fm-page-col {
-    width: 412px;
-    max-width: 412px;
-    spacing: 10px;
+    width: 440px;
+    max-width: 440px;
+    spacing: 8px;
 }
 
 .fm-cal-row {
@@ -201,7 +201,7 @@
 
 .fm-red-dot {
     background-color: #E2231A;
-    border-radius: 999px;
+    border-radius: 3px;
     width: 6px;
     height: 6px;
 }
@@ -210,19 +210,19 @@
 .fm-clock-hero-card {
     background-color: #161618;
     border: 1px solid #2A2A2D;
-    border-radius: 16px;
-    padding: 12px 14px;
+    border-radius: 14px;
+    padding: 8px 12px;
 }
 
 .fm-hero-time {
     font-family: "JetBrains Mono", monospace;
-    font-size: 22pt;
+    font-size: 18pt;
     font-weight: 700;
     color: #F2F2F2;
 }
 
 .fm-hero-date {
-    font-size: 9.5pt;
+    font-size: 9pt;
     color: #9A9A9E;
 }
 
@@ -232,7 +232,8 @@
     border-radius: 8px;
     min-width: 0px;
     min-height: 0px;
-    padding: 3px 10px;
+    height: 24px;
+    padding: 0px 10px;
     font-family: "JetBrains Mono", monospace;
     font-size: 8pt;
     color: #F2F2F2;
@@ -259,23 +260,23 @@
 .fm-cal-card {
     background-color: #161618;
     border: 1px solid #2A2A2D;
-    border-radius: 16px;
-    padding: 12px;
-    spacing: 8px;
+    border-radius: 14px;
+    padding: 9px 10px;
+    spacing: 6px;
 }
 
 .fm-cal-month-title {
     font-weight: 700;
-    font-size: 10.5pt;
+    font-size: 10pt;
     color: #F2F2F2;
 }
 
 .fm-cal-dow {
     font-family: "JetBrains Mono", monospace;
-    font-size: 8pt;
+    font-size: 7.5pt;
     color: #9A9A9E;
-    padding: 3px 0px;
-    width: 34px;
+    padding: 2px 0px;
+    width: 56px;
     text-align: center;
 }
 
@@ -283,7 +284,7 @@
     font-family: "JetBrains Mono", monospace;
     font-size: 7.5pt;
     color: #6B6B72;
-    padding: 4px 2px;
+    padding: 3px 2px;
     width: 24px;
     text-align: center;
 }
@@ -293,11 +294,11 @@
     min-width: 0px;
     min-height: 0px;
     padding: 0px;
-    width: 32px;
-    height: 26px;
+    width: 30px;
+    height: 24px;
     text-align: center;
     font-family: "JetBrains Mono", monospace;
-    font-size: 9pt;
+    font-size: 8.5pt;
     color: #F2F2F2;
     transition-duration: 100ms;
 }
@@ -340,9 +341,9 @@
 .fm-agenda-box {
     background-color: #161618;
     border: 1px solid #2A2A2D;
-    border-radius: 16px;
-    padding: 10px 12px;
-    spacing: 6px;
+    border-radius: 14px;
+    padding: 8px 12px;
+    spacing: 5px;
 }
 
 .fm-agenda-header {
@@ -353,7 +354,7 @@
 }
 
 .fm-agenda-scroll {
-    max-height: 120px;
+    max-height: 98px;
 }
 
 .fm-agenda-row {
@@ -376,6 +377,11 @@
 
 .fm-agenda-weekend {
     color: #9A9A9E;
+}
+
+.fm-agenda-past {
+    color: #7C7C84;
+    font-size: 8pt;
 }
 
 .fm-agenda-form {
@@ -431,10 +437,10 @@
     padding: 24px 16px;
 }
 
-/* Halaman 3: Notifikasi (lebar terkunci di dalam kapsul 412px) */
+/* Halaman 3: Notifikasi (lebar terkunci di dalam kapsul 440px) */
 .fm-notif-header {
-    width: 412px;
-    max-width: 412px;
+    width: 440px;
+    max-width: 440px;
     spacing: 8px;
 }
 
@@ -445,8 +451,8 @@
 }
 
 .fm-notif-dnd-row {
-    width: 412px;
-    max-width: 412px;
+    width: 440px;
+    max-width: 440px;
     background-color: #161618;
     border: 1px solid #2A2A2D;
     border-radius: 14px;
@@ -460,7 +466,8 @@
     border-radius: 999px;
     min-width: 0px;
     min-height: 0px;
-    padding: 3px 10px;
+    height: 24px;
+    padding: 0px 10px;
     font-family: "JetBrains Mono", monospace;
     font-size: 8pt;
     color: #9A9A9E;
@@ -475,22 +482,22 @@
 }
 
 .fm-notif-scroll {
-    width: 412px;
-    max-width: 412px;
+    width: 440px;
+    max-width: 440px;
     max-height: 290px;
 }
 
 .fm-notif-bin {
-    width: 412px;
-    max-width: 412px;
+    width: 440px;
+    max-width: 440px;
     spacing: 8px;
 }
 
 .fm-notif-item-wrap,
 .fm-notif-bin #notification,
 .fm-notif-bin .notification {
-    width: 392px;
-    max-width: 392px;
+    width: 420px;
+    max-width: 420px;
     min-width: 0px;
     margin: 0px;
     background-color: #161618;
@@ -500,8 +507,8 @@
 }
 
 .fm-notif-empty {
-    width: 412px;
-    max-width: 412px;
+    width: 440px;
+    max-width: 440px;
     background-color: #161618;
     border: 1px solid #2A2A2D;
     border-radius: 16px;

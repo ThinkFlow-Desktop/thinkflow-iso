@@ -34,6 +34,28 @@ fi
 rm -rf "${APPLET_DEST}"
 cp -a "${APPLET_SRC}" "${APPLET_DEST}"
 
+# Sesuaikan nilai default ukuran font jam/tanggal bila masih memakai nilai lama (10 / 7)
+SPICE_CFG="${HOME}/.config/cinnamon/spices/${APPLET_UUID}/99.json"
+if [[ -f "${SPICE_CFG}" ]]; then
+    python3 - "${SPICE_CFG}" <<'PY'
+import json, pathlib, sys
+p = pathlib.Path(sys.argv[1])
+try:
+    data = json.loads(p.read_text(encoding="utf-8"))
+    changed = False
+    if isinstance(data.get("clock-font-size"), dict) and data["clock-font-size"].get("value") == 10:
+        data["clock-font-size"]["value"] = 8.5
+        changed = True
+    if isinstance(data.get("date-font-size"), dict) and data["date-font-size"].get("value") == 7:
+        data["date-font-size"]["value"] = 6.5
+        changed = True
+    if changed:
+        p.write_text(json.dumps(data, indent=2), encoding="utf-8")
+except Exception:
+    pass
+PY
+fi
+
 if [[ -f "${SCRIPT_DIR}/../flowmint-desktop" ]]; then
     cp "${SCRIPT_DIR}/../flowmint-desktop" "${HOME}/.local/bin/flowmint-desktop"
     chmod +x "${HOME}/.local/bin/flowmint-desktop"

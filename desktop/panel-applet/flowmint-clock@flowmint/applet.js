@@ -50,6 +50,49 @@ function dateKeyStr(d) {
     return `${d.getFullYear()}-${m < 10 ? "0" + m : m}-${day < 10 ? "0" + day : day}`;
 }
 
+function parseAgendaDateTime(dateStr, timeStr) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(dateStr || ""))) {
+        return null;
+    }
+    let parts = dateStr.split("-").map(Number);
+    let hh = 9;
+    let mm = 0;
+    let t = String(timeStr || "").trim().replace(".", ":");
+    let m = /^(\d{1,2}):(\d{2})$/.exec(t);
+    if (m) {
+        hh = Math.max(0, Math.min(23, Number(m[1])));
+        mm = Math.max(0, Math.min(59, Number(m[2])));
+    }
+    return new Date(parts[0], parts[1] - 1, parts[2], hh, mm, 0, 0);
+}
+
+function evaluateAgendaReminder(item, nowMs) {
+    if (!item || !item.date) {
+        return { action: "none" };
+    }
+    let evDate = parseAgendaDateTime(item.date, item.time);
+    if (!evDate) {
+        return { action: "none" };
+    }
+    let diffMs = evDate.getTime() - nowMs;
+    if (diffMs <= 0) {
+        return { action: "past" };
+    }
+    let diffMin = Math.floor(diffMs / 60000);
+    if (diffMin > 300) {
+        return { action: "none" };
+    }
+    let curBucket = Math.max(1, Math.ceil(diffMin / 60));
+    if (!item.reminded_first) {
+        return { action: "first", bucket: curBucket, diffMin: diffMin };
+    }
+    let prevBucket = Number(item.last_remind_hour) || 5;
+    if (curBucket < prevBucket && curBucket >= 1) {
+        return { action: "repeat", bucket: curBucket, diffMin: diffMin };
+    }
+    return { action: "none" };
+}
+
 function getIsoWeekNumber(dateObj) {
     let d = new Date(Date.UTC(dateObj.getFullYear(), dateObj.getMonth(), dateObj.getDate()));
     let dayNum = d.getUTCDay() || 7;
@@ -417,6 +460,7 @@ class FlowMintClockHubApplet extends Applet.Applet {
             this._minuteTimerId = 0;
         }
         this._updateClockText();
+        this._checkAgendaReminders();
         let now = GLib.DateTime.new_now_local();
         let delay = Math.max(1, 60 - now.get_second());
         this._minuteTimerId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, delay, () => {
@@ -424,6 +468,38 @@ class FlowMintClockHubApplet extends Applet.Applet {
             this._scheduleNextMinuteTick();
             return GLib.SOURCE_REMOVE;
         });
+    }
+
+    _checkAgendaReminders() {
+        if (!this._localAgenda || this._localAgenda.length === 0) {
+            return;
+        }
+        let nowMs = Date.now();
+        let changed = false;
+        for (let item of this._localAgenda) {
+            let res = evaluateAgendaReminder(item, nowMs);
+            if (res.action === "first") {
+                item.reminded_first = true;
+                item.last_remind_hour = res.bucket;
+                changed = true;
+                let hRem = Math.floor(res.diffMin / 60);
+                let mRem = res.diffMin % 60;
+                let remTxt = hRem > 0 ? `${hRem} jam ${mRem} menit lagi` : `${mRem} menit lagi`;
+                let body = (item.time ? `${item.time} · ` : "") + `${item.title} (mulai ${remTxt})`;
+                Util.spawn(["notify-send", "-a", "FlowMint Agenda", "-i", "preferences-system-notifications-symbolic", "Pengingat Agenda", body]);
+            } else if (res.action === "repeat") {
+                item.last_remind_hour = res.bucket;
+                changed = true;
+                let body = (item.time ? `${item.time} · ` : "") + item.title;
+                Util.spawn(["notify-send", "-a", "FlowMint Agenda", "-i", "preferences-system-notifications-symbolic", "-h", "boolean:transient:true", `Pengingat Berkala (${res.bucket} jam lagi)`, body]);
+            }
+        }
+        if (changed) {
+            this._saveLocalAgenda();
+            if (this._popupBuilt) {
+                this._renderAgenda14Days();
+            }
+        }
     }
 
     _setNotificationCount(count) {
@@ -533,8 +609,7 @@ class FlowMintClockHubApplet extends Applet.Applet {
         let btn = new St.Button({
             style_class: cls,
             reactive: true,
-            can_focus: true,
-            y_align: Clutter.ActorAlign.CENTER
+            can_focus: true
         });
         btn.set_child(new St.Label({
             text: text,
@@ -545,6 +620,15 @@ class FlowMintClockHubApplet extends Applet.Applet {
             btn.connect("clicked", onClick);
         }
         return btn;
+    }
+
+    _wrapMiddle(widget) {
+        let bin = new St.Bin({
+            y_align: Clutter.ActorAlign.CENTER,
+            x_align: Clutter.ActorAlign.CENTER
+        });
+        bin.set_child(widget);
+        return bin;
     }
 
     _buildPopupLazy() {
@@ -572,7 +656,7 @@ class FlowMintClockHubApplet extends Applet.Applet {
             let inner = new St.BoxLayout({ style_class: "fm-seg-inner", y_align: Clutter.ActorAlign.CENTER });
             let dot = new St.Widget({ style_class: "fm-red-dot", visible: pageId === "calendar" });
             let lbl = new St.Label({ text: PAGE_LABELS[pageId] });
-            inner.add_actor(dot);
+            inner.add_actor(this._wrapMiddle(dot));
             inner.add_actor(lbl);
             btn.set_child(inner);
             btn.connect("clicked", () => this._switchPage(pageId, true));
@@ -776,7 +860,7 @@ class FlowMintClockHubApplet extends Applet.Applet {
         let todayBtn = this._makePillBtn("Hari ini", "", () => this._resetToToday());
 
         hero.add_actor(heroLeft);
-        hero.add_actor(todayBtn);
+        hero.add_actor(this._wrapMiddle(todayBtn));
         page.add_actor(hero);
 
         // 2. Kartu Kalender Bulanan (geser bulan sebelum/sesudah)
@@ -814,7 +898,7 @@ class FlowMintClockHubApplet extends Applet.Applet {
         this._agendaStatusLabel = new St.Label({ text: "Tak ada acara", style_class: "fm-muted", style: "font-size: 8pt; margin-right: 8px;" });
         let addAgBtn = this._makePillBtn("+ Tambah", "", () => this._openAgendaCreatePage());
         agHdrRow.add_actor(this._agendaStatusLabel);
-        agHdrRow.add_actor(addAgBtn);
+        agHdrRow.add_actor(this._wrapMiddle(addAgBtn));
         this._agendaBox.add_actor(agHdrRow);
 
         let agScroll = new St.ScrollView({ style_class: "fm-agenda-scroll" });
@@ -954,9 +1038,12 @@ class FlowMintClockHubApplet extends Applet.Applet {
             id: `${Date.now()}-${Math.floor(Math.random() * 1000)}`,
             date: dateStr,
             time: timeStr,
-            title: title
+            title: title,
+            reminded_first: false,
+            last_remind_hour: 6
         });
         this._saveLocalAgenda();
+        this._checkAgendaReminders();
         this._renderCalendarGrid();
         this._renderAgenda14Days();
         this._closeAgendaCreatePage();
@@ -1005,15 +1092,28 @@ class FlowMintClockHubApplet extends Applet.Applet {
         let mondayStart = (this.weekStart !== "sunday");
         let showWk = Boolean(this.showWeekNumbers);
         let dows = mondayStart
-            ? ["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"]
-            : ["Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab"];
+            ? ["Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu"]
+            : ["Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"];
 
         let hdrRow = new St.BoxLayout({ style_class: "fm-cal-row" });
         if (showWk) {
             hdrRow.add_actor(new St.Label({ text: "Mg", style_class: "fm-cal-weeknum", x_align: Clutter.ActorAlign.CENTER }));
         }
         for (let d of dows) {
-            hdrRow.add_actor(new St.Label({ text: d, style_class: "fm-cal-dow", x_expand: true, x_align: Clutter.ActorAlign.CENTER }));
+            let dowLbl = new St.Label({
+                text: d,
+                style_class: "fm-cal-dow",
+                x_align: Clutter.ActorAlign.CENTER,
+                y_align: Clutter.ActorAlign.CENTER
+            });
+            dowLbl.clutter_text.set_line_alignment(1); // Pango.Alignment.CENTER
+            let dowWrap = new St.Bin({
+                x_expand: true,
+                x_align: Clutter.ActorAlign.CENTER,
+                y_align: Clutter.ActorAlign.CENTER
+            });
+            dowWrap.set_child(dowLbl);
+            hdrRow.add_actor(dowWrap);
         }
         this._calGridBox.add_actor(hdrRow);
 
@@ -1138,7 +1238,7 @@ class FlowMintClockHubApplet extends Applet.Applet {
             if (locals.length === 0 && eds.length === 0) {
                 let row = new St.BoxLayout({ style_class: "fm-agenda-row", y_align: Clutter.ActorAlign.CENTER });
                 if (isToday) {
-                    row.add_actor(new St.Widget({ style_class: "fm-red-dot" }));
+                    row.add_actor(this._wrapMiddle(new St.Widget({ style_class: "fm-red-dot" })));
                 }
                 row.add_actor(new St.Label({ text: dateText, style_class: dateCls }));
                 row.add_actor(new St.Label({
@@ -1150,23 +1250,33 @@ class FlowMintClockHubApplet extends Applet.Applet {
                 continue;
             }
 
+            let nowMs = Date.now();
             for (let li of locals) {
+                let evDate = parseAgendaDateTime(li.date, li.time);
+                let isPast = Boolean(evDate && evDate.getTime() <= nowMs);
                 let row = new St.BoxLayout({ style_class: "fm-agenda-row", y_align: Clutter.ActorAlign.CENTER });
-                row.add_actor(new St.Widget({ style_class: "fm-red-dot" }));
-                row.add_actor(new St.Label({ text: dateText, style_class: dateCls }));
-                let lblTxt = li.time ? `${li.time} · ${li.title}` : li.title;
-                let sumLbl = new St.Label({ text: lblTxt, style: "font-size: 8.5pt; color: #F2F2F2;", x_expand: true });
+                if (!isPast) {
+                    row.add_actor(this._wrapMiddle(new St.Widget({ style_class: "fm-red-dot" })));
+                }
+                row.add_actor(new St.Label({ text: dateText, style_class: isPast ? "fm-agenda-date fm-agenda-past" : dateCls }));
+                let lblTxt = (li.time ? `${li.time} · ` : "") + li.title + (isPast ? " — Sudah lewat" : "");
+                let sumLbl = new St.Label({
+                    text: lblTxt,
+                    style_class: isPast ? "fm-agenda-past" : "",
+                    style: isPast ? "" : "font-size: 8.5pt; color: #F2F2F2;",
+                    x_expand: true
+                });
                 sumLbl.clutter_text.ellipsize = 3;
                 let delBtn = new St.Button({ label: "×", style_class: "fm-agenda-del-btn", reactive: true, can_focus: true });
                 delBtn.connect("clicked", () => this._deleteLocalAgendaItem(li.id));
                 row.add_actor(sumLbl);
-                row.add_actor(delBtn);
+                row.add_actor(this._wrapMiddle(delBtn));
                 this._agendaListBox.add_actor(row);
             }
 
             for (let eTitle of eds) {
                 let row = new St.BoxLayout({ style_class: "fm-agenda-row", y_align: Clutter.ActorAlign.CENTER });
-                row.add_actor(new St.Widget({ style_class: "fm-red-dot" }));
+                row.add_actor(this._wrapMiddle(new St.Widget({ style_class: "fm-red-dot" })));
                 row.add_actor(new St.Label({ text: dateText, style_class: dateCls }));
                 let sumLbl = new St.Label({ text: eTitle, style_class: "fm-agenda-today", style: "font-size: 8.5pt;", x_expand: true });
                 sumLbl.clutter_text.ellipsize = 3;
@@ -1255,8 +1365,22 @@ class FlowMintClockHubApplet extends Applet.Applet {
         }
     }
 
+    on_applet_added_to_panel() {
+        try {
+            const Extension = imports.ui.extension;
+            if (Extension && Extension.Type && Extension.Type.APPLET && Extension.Type.APPLET.roles) {
+                Extension.Type.APPLET.roles["notifications"] = this.metadata.uuid;
+            }
+        } catch (e) {}
+    }
+
     _onNotificationAdded(notification) {
         if (!notification || !notification.actor) {
+            return;
+        }
+        // Pengingat berulang tiap 1 jam bersifat sementara (ephemeral), tidak disimpan di daftar notifikasi
+        let nTitle = String(notification.title || "");
+        if (nTitle.startsWith("Pengingat Berkala")) {
             return;
         }
         if (notification.actor.get_parent()) {
@@ -1287,7 +1411,7 @@ class FlowMintClockHubApplet extends Applet.Applet {
         notification.actor._parent_container = this._notifBin || null;
         notification.actor.add_style_class_name("notification-applet-padding");
         notification.actor.add_style_class_name("fm-notif-item-wrap");
-        notification.actor.set_style("width: 392px; max-width: 392px; min-width: 0px;");
+        notification.actor.set_style("width: 420px; max-width: 420px; min-width: 0px;");
 
         if (this._notifBin) {
             this._notifBin.insert_child_at_index(notification.actor, 0);
@@ -1315,14 +1439,15 @@ class FlowMintClockHubApplet extends Applet.Applet {
         // Header jumlah + tombol Bersihkan semua
         let hdr = new St.BoxLayout({ style_class: "fm-notif-header", y_align: Clutter.ActorAlign.CENTER });
         this._notifCountLabel = new St.Label({
-            text: "Tidak ada pemberitahuan",
+            text: "Pemberitahuan",
             style_class: "fm-notif-count-label",
             x_expand: true
         });
         this._clearNotifBtn = this._makePillBtn("Bersihkan semua", "", () => this._clearAllNotifications());
-        this._clearNotifBtn.visible = false;
+        this._clearNotifBtnWrap = this._wrapMiddle(this._clearNotifBtn);
+        this._clearNotifBtnWrap.visible = false;
         hdr.add_actor(this._notifCountLabel);
-        hdr.add_actor(this._clearNotifBtn);
+        hdr.add_actor(this._clearNotifBtnWrap);
         page.add_actor(hdr);
 
         // Sakelar Jangan Ganggu (org.cinnamon.desktop.notifications -> display-notifications)
@@ -1330,11 +1455,11 @@ class FlowMintClockHubApplet extends Applet.Applet {
         let dndInfo = new St.BoxLayout({ vertical: true, x_expand: true });
         dndInfo.add_actor(new St.Label({ text: "Jangan ganggu", style: "font-weight: 600; font-size: 9.5pt;" }));
         dndInfo.add_actor(new St.Label({ text: "Senyapkan banner notifikasi baru", style_class: "fm-muted", style: "font-size: 8pt;" }));
-        this._dndBtn = new St.Button({ style_class: "fm-dnd-pill", reactive: true, can_focus: true, y_align: Clutter.ActorAlign.CENTER });
+        this._dndBtn = new St.Button({ style_class: "fm-dnd-pill", reactive: true, can_focus: true });
         this._dndBtn.set_child(new St.Label({ text: "Mati", x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER }));
         this._dndBtn.connect("clicked", () => this._toggleDnd());
         dndRow.add_actor(dndInfo);
-        dndRow.add_actor(this._dndBtn);
+        dndRow.add_actor(this._wrapMiddle(this._dndBtn));
         page.add_actor(dndRow);
 
         // Daftar Notifikasi (scroll) + Keadaan Kosong
@@ -1358,7 +1483,7 @@ class FlowMintClockHubApplet extends Applet.Applet {
                     n.actor.unparent();
                 }
                 n.actor._parent_container = this._notifBin;
-                n.actor.set_style("width: 392px; max-width: 392px; min-width: 0px;");
+                n.actor.set_style("width: 420px; max-width: 420px; min-width: 0px;");
                 this._notifBin.add_actor(n.actor);
             }
         }
@@ -1370,12 +1495,17 @@ class FlowMintClockHubApplet extends Applet.Applet {
             y_align: Clutter.ActorAlign.CENTER
         });
         this._notifEmptyBox.add_actor(new St.Icon({
-            icon_name: "bell-symbolic",
+            icon_name: "preferences-system-notifications-symbolic",
             icon_type: St.IconType.SYMBOLIC,
             icon_size: 28,
-            style_class: "fm-muted"
+            style_class: "fm-muted",
+            x_align: Clutter.ActorAlign.CENTER
         }));
-        this._notifEmptyBox.add_actor(new St.Label({ text: "Tidak ada pemberitahuan", style_class: "fm-muted" }));
+        this._notifEmptyBox.add_actor(new St.Label({
+            text: "Tidak ada pemberitahuan",
+            style_class: "fm-muted",
+            x_align: Clutter.ActorAlign.CENTER
+        }));
         page.add_actor(this._notifEmptyBox);
 
         // Tautan Pengaturan Pemberitahuan
@@ -1426,8 +1556,10 @@ class FlowMintClockHubApplet extends Applet.Applet {
         if (!this._popupBuilt || !this._notifCountLabel) {
             return;
         }
-        this._notifCountLabel.set_text(count === 0 ? "Tidak ada pemberitahuan" : `${count} pemberitahuan`);
-        this._clearNotifBtn.visible = (count > 0);
+        this._notifCountLabel.set_text(count === 0 ? "Pemberitahuan" : `${count} pemberitahuan`);
+        if (this._clearNotifBtnWrap) {
+            this._clearNotifBtnWrap.visible = (count > 0);
+        }
         this._notifScroll.visible = (count > 0);
         this._notifEmptyBox.visible = (count === 0);
         this._notifBin.queue_relayout();
