@@ -653,11 +653,12 @@ class FlowMintClockHubApplet extends Applet.Applet {
             y_align: Clutter.ActorAlign.CENTER
         });
 
-        let prevPageBtn = new St.Button({ style_class: "fm-nav-arrow", reactive: true, can_focus: true });
+        let prevPageBtn = new St.Button({ style_class: "fm-nav-arrow fm-col-1", reactive: true, can_focus: true });
         prevPageBtn.set_child(new St.Icon({ icon_name: "go-previous-symbolic", icon_type: St.IconType.SYMBOLIC, icon_size: 14 }));
         prevPageBtn.connect("clicked", () => this._stepPage(-1));
 
-        let segBar = new St.BoxLayout({ style_class: "fm-seg-bar", x_expand: true, x_align: Clutter.ActorAlign.CENTER });
+        let segWrap = new St.Bin({ style_class: "fm-col-10", x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER });
+        let segBar = new St.BoxLayout({ style_class: "fm-seg-bar", x_align: Clutter.ActorAlign.CENTER });
         for (let pageId of PAGE_ORDER) {
             let btn = new St.Button({ style_class: "fm-seg-btn", reactive: true, can_focus: true });
             let inner = new St.BoxLayout({ style_class: "fm-seg-inner", y_align: Clutter.ActorAlign.CENTER });
@@ -671,13 +672,14 @@ class FlowMintClockHubApplet extends Applet.Applet {
             this._tabButtons[pageId] = btn;
             this._tabDots[pageId] = dot;
         }
+        segWrap.set_child(segBar);
 
-        let nextPageBtn = new St.Button({ style_class: "fm-nav-arrow", reactive: true, can_focus: true });
+        let nextPageBtn = new St.Button({ style_class: "fm-nav-arrow fm-col-1", reactive: true, can_focus: true });
         nextPageBtn.set_child(new St.Icon({ icon_name: "go-next-symbolic", icon_type: St.IconType.SYMBOLIC, icon_size: 14 }));
         nextPageBtn.connect("clicked", () => this._stepPage(1));
 
         navRow.add_actor(prevPageBtn);
-        navRow.add_actor(segBar);
+        navRow.add_actor(segWrap);
         navRow.add_actor(nextPageBtn);
         this._popupRoot.add_actor(navRow);
 
@@ -911,6 +913,7 @@ class FlowMintClockHubApplet extends Applet.Applet {
 
         let agScroll = new St.ScrollView({ style_class: "fm-agenda-scroll" });
         agScroll.set_policy(St.PolicyType.NEVER, St.PolicyType.AUTOMATIC);
+        agScroll.set_clip_to_allocation(true);
         this._agendaListBox = new St.BoxLayout({ vertical: true });
         agScroll.add_actor(this._agendaListBox);
         this._agendaBox.add_actor(agScroll);
@@ -1116,7 +1119,7 @@ class FlowMintClockHubApplet extends Applet.Applet {
             });
             dowLbl.clutter_text.set_line_alignment(1); // Pango.Alignment.CENTER
             let dowWrap = new St.Bin({
-                x_expand: true,
+                style_class: "fm-cal-col",
                 x_align: Clutter.ActorAlign.CENTER,
                 y_align: Clutter.ActorAlign.CENTER
             });
@@ -1197,7 +1200,7 @@ class FlowMintClockHubApplet extends Applet.Applet {
                     this._renderCalendarGrid();
                 });
                 let cellWrap = new St.Bin({
-                    x_expand: true,
+                    style_class: "fm-cal-col",
                     x_align: Clutter.ActorAlign.CENTER,
                     y_align: Clutter.ActorAlign.CENTER
                 });
@@ -1245,15 +1248,22 @@ class FlowMintClockHubApplet extends Applet.Applet {
 
             if (locals.length === 0 && eds.length === 0) {
                 let row = new St.BoxLayout({ style_class: "fm-agenda-row", y_align: Clutter.ActorAlign.CENTER });
+                let dateCol = new St.BoxLayout({ style_class: "fm-agenda-date-col", y_align: Clutter.ActorAlign.CENTER });
+                let dotSlot = new St.Bin({ style_class: "fm-agenda-dot-slot", x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER });
                 if (isToday) {
-                    row.add_actor(this._wrapMiddle(new St.Widget({ style_class: "fm-red-dot" })));
+                    dotSlot.set_child(new St.Widget({ style_class: "fm-red-dot" }));
                 }
-                row.add_actor(new St.Label({ text: dateText, style_class: dateCls }));
-                row.add_actor(new St.Label({
+                dateCol.add_actor(dotSlot);
+                dateCol.add_actor(new St.Label({ text: dateText, style_class: dateCls }));
+                row.add_actor(dateCol);
+                let emptyLbl = new St.Label({
                     text: isToday ? "Hari ini" : "—",
                     style_class: isToday ? "fm-agenda-today" : "fm-muted",
-                    style: "font-size: 8pt;"
-                }));
+                    style: "font-size: 8pt;",
+                    x_expand: true
+                });
+                emptyLbl.clutter_text.ellipsize = 3;
+                row.add_actor(emptyLbl);
                 this._agendaListBox.add_actor(row);
                 continue;
             }
@@ -1263,10 +1273,14 @@ class FlowMintClockHubApplet extends Applet.Applet {
                 let evDate = parseAgendaDateTime(li.date, li.time);
                 let isPast = Boolean(evDate && evDate.getTime() <= nowMs);
                 let row = new St.BoxLayout({ style_class: "fm-agenda-row", y_align: Clutter.ActorAlign.CENTER });
+                let dateCol = new St.BoxLayout({ style_class: "fm-agenda-date-col", y_align: Clutter.ActorAlign.CENTER });
+                let dotSlot = new St.Bin({ style_class: "fm-agenda-dot-slot", x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER });
                 if (!isPast) {
-                    row.add_actor(this._wrapMiddle(new St.Widget({ style_class: "fm-red-dot" })));
+                    dotSlot.set_child(new St.Widget({ style_class: "fm-red-dot" }));
                 }
-                row.add_actor(new St.Label({ text: dateText, style_class: isPast ? "fm-agenda-date fm-agenda-past" : dateCls }));
+                dateCol.add_actor(dotSlot);
+                dateCol.add_actor(new St.Label({ text: dateText, style_class: isPast ? "fm-agenda-date fm-agenda-past" : dateCls }));
+                row.add_actor(dateCol);
                 let lblTxt = (li.time ? `${li.time} · ` : "") + li.title + (isPast ? " — Sudah lewat" : "");
                 let sumLbl = new St.Label({
                     text: lblTxt,
@@ -1284,8 +1298,12 @@ class FlowMintClockHubApplet extends Applet.Applet {
 
             for (let eTitle of eds) {
                 let row = new St.BoxLayout({ style_class: "fm-agenda-row", y_align: Clutter.ActorAlign.CENTER });
-                row.add_actor(this._wrapMiddle(new St.Widget({ style_class: "fm-red-dot" })));
-                row.add_actor(new St.Label({ text: dateText, style_class: dateCls }));
+                let dateCol = new St.BoxLayout({ style_class: "fm-agenda-date-col", y_align: Clutter.ActorAlign.CENTER });
+                let dotSlot = new St.Bin({ style_class: "fm-agenda-dot-slot", x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER });
+                dotSlot.set_child(new St.Widget({ style_class: "fm-red-dot" }));
+                dateCol.add_actor(dotSlot);
+                dateCol.add_actor(new St.Label({ text: dateText, style_class: dateCls }));
+                row.add_actor(dateCol);
                 let sumLbl = new St.Label({ text: eTitle, style_class: "fm-agenda-today", style: "font-size: 8.5pt;", x_expand: true });
                 sumLbl.clutter_text.ellipsize = 3;
                 row.add_actor(sumLbl);
@@ -1837,25 +1855,26 @@ class FlowMintClockHubApplet extends Applet.Applet {
             }
         }
 
-        this._notifEmptyBox = new St.BoxLayout({
-            vertical: true,
+        this._notifEmptyBox = new St.Bin({
             style_class: "fm-notif-empty",
             x_align: Clutter.ActorAlign.CENTER,
             y_align: Clutter.ActorAlign.CENTER,
             y_expand: true
         });
-        this._notifEmptyBox.add_actor(new St.Icon({
+        let notifEmptyInner = new St.BoxLayout({ vertical: true, style: "spacing: 8px;" });
+        notifEmptyInner.add_actor(new St.Icon({
             icon_name: "preferences-system-notifications-symbolic",
             icon_type: St.IconType.SYMBOLIC,
             icon_size: 28,
             style_class: "fm-muted",
             x_align: Clutter.ActorAlign.CENTER
         }));
-        this._notifEmptyBox.add_actor(new St.Label({
+        notifEmptyInner.add_actor(new St.Label({
             text: "Tidak ada pemberitahuan",
             style_class: "fm-muted",
             x_align: Clutter.ActorAlign.CENTER
         }));
+        this._notifEmptyBox.set_child(notifEmptyInner);
         page.add_actor(this._notifEmptyBox);
 
         // Tautan Pengaturan Pemberitahuan
@@ -1951,8 +1970,12 @@ class FlowMintClockHubApplet extends Applet.Applet {
     _buildMediaPage() {
         let page = new St.BoxLayout({ vertical: true, style_class: "fm-page-col" });
 
-        this._playerPillsBox = new St.BoxLayout({ style_class: "fm-player-pills", visible: false });
-        page.add_actor(this._playerPillsBox);
+        this._playerPillsScroll = new St.ScrollView({ style_class: "fm-player-pills-scroll", visible: false });
+        this._playerPillsScroll.set_policy(St.PolicyType.AUTOMATIC, St.PolicyType.NEVER);
+        this._playerPillsScroll.set_clip_to_allocation(true);
+        this._playerPillsBox = new St.BoxLayout({ style_class: "fm-player-pills" });
+        this._playerPillsScroll.add_actor(this._playerPillsBox);
+        page.add_actor(this._playerPillsScroll);
 
         this._mediaCard = new St.BoxLayout({ vertical: true, style_class: "fm-media-card", visible: false });
 
@@ -1964,10 +1987,13 @@ class FlowMintClockHubApplet extends Applet.Applet {
         let metaCol = new St.BoxLayout({ vertical: true, style_class: "fm-media-meta", x_expand: true });
         this._mediaTitleLabel = new St.Label({ text: "—", style_class: "fm-media-title" });
         this._mediaTitleLabel.clutter_text.ellipsize = 3; // Pango.EllipsizeMode.END
+        this._mediaTitleLabel.clutter_text.single_line_mode = true;
         this._mediaArtistLabel = new St.Label({ text: "—", style_class: "fm-media-artist" });
         this._mediaArtistLabel.clutter_text.ellipsize = 3;
+        this._mediaArtistLabel.clutter_text.single_line_mode = true;
         this._mediaLyricLabel = new St.Label({ text: "♪", style_class: "fm-media-lyric fm-muted" });
         this._mediaLyricLabel.clutter_text.ellipsize = 3;
+        this._mediaLyricLabel.clutter_text.single_line_mode = true;
         metaCol.add_actor(this._mediaTitleLabel);
         metaCol.add_actor(this._mediaArtistLabel);
         metaCol.add_actor(this._mediaLyricLabel);
@@ -2023,14 +2049,16 @@ class FlowMintClockHubApplet extends Applet.Applet {
         ctrls.add_actor(nextBtn);
         this._mediaCard.add_actor(ctrls);
 
-        this._mediaEmptyBox = new St.BoxLayout({
-            vertical: true,
+        this._mediaEmptyBox = new St.Bin({
             style_class: "fm-media-empty",
             x_align: Clutter.ActorAlign.CENTER,
-            y_align: Clutter.ActorAlign.CENTER
+            y_align: Clutter.ActorAlign.CENTER,
+            y_expand: true
         });
-        this._mediaEmptyBox.add_actor(new St.Icon({ icon_name: "audio-x-generic-symbolic", icon_type: St.IconType.SYMBOLIC, icon_size: 28, style_class: "fm-muted" }));
-        this._mediaEmptyBox.add_actor(new St.Label({ text: "Tidak ada media yang diputar", style_class: "fm-muted" }));
+        let mediaEmptyInner = new St.BoxLayout({ vertical: true, style: "spacing: 8px;" });
+        mediaEmptyInner.add_actor(new St.Icon({ icon_name: "audio-x-generic-symbolic", icon_type: St.IconType.SYMBOLIC, icon_size: 28, style_class: "fm-muted", x_align: Clutter.ActorAlign.CENTER }));
+        mediaEmptyInner.add_actor(new St.Label({ text: "Tidak ada media yang diputar", style_class: "fm-muted", x_align: Clutter.ActorAlign.CENTER }));
+        this._mediaEmptyBox.set_child(mediaEmptyInner);
 
         page.add_actor(this._mediaCard);
         page.add_actor(this._mediaEmptyBox);
@@ -2123,8 +2151,16 @@ class FlowMintClockHubApplet extends Applet.Applet {
             return;
         }
         this._playerPillsBox.destroy_all_children();
-        this._playerPillsBox.visible = (this._mprisPlayers.length > 1);
-        if (!this._playerPillsBox.visible) {
+        let showPills = (this._mprisPlayers.length > 1);
+        if (this._playerPillsScroll) {
+            this._playerPillsScroll.visible = showPills;
+            this._playerPillsScroll.set_policy(
+                this._mprisPlayers.length > 3 ? St.PolicyType.AUTOMATIC : St.PolicyType.NEVER,
+                St.PolicyType.NEVER
+            );
+        }
+        this._playerPillsBox.visible = showPills;
+        if (!showPills) {
             return;
         }
         for (let bus of this._mprisPlayers) {
@@ -2276,7 +2312,7 @@ class FlowMintClockHubApplet extends Applet.Applet {
                 let gfile = Gio.File.new_for_path(decodeURIComponent(filePath));
                 this._mediaArtBox.set_child(new St.Icon({
                     gicon: new Gio.FileIcon({ file: gfile }),
-                    icon_size: 68
+                    icon_size: 84
                 }));
             } catch (e) {
                 this._mediaArtBox.set_child(this._mediaArtIcon);

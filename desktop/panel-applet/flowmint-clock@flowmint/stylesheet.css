@@ -127,65 +127,82 @@
     transition-duration: 0ms;
 }
 
-/* Popup Kapsul 3 Halaman (tanpa pembungkus luar, ukuran permanen rapi di 1366x768) */
+/* Popup Kapsul 3 Halaman — 12-Column Grid System (480x584 px, padding 20px, gutter 12px, spasi kelipatan 8px) */
 .fm-hub-popup {
-    background-color: rgba(11, 11, 12, 0.95);
-    border: 1px solid #2A2A2D;
+    background-color: rgba(13, 13, 13, 0.96);
+    border: 1px solid #2A2A2A;
     border-radius: 18px;
-    padding: 14px;
+    padding: 20px;
     margin: 6px;
     color: #F2F2F2;
-    width: 468px;
-    min-width: 468px;
-    max-width: 468px;
-    height: 564px;
-    min-height: 564px;
-    max-height: 564px;
-    spacing: 10px;
-    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+    width: 480px;
+    min-width: 480px;
+    max-width: 480px;
+    height: 584px;
+    min-height: 584px;
+    max-height: 584px;
+    spacing: 16px;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.60);
 }
 
 .fm-page-col {
     width: 440px;
     min-width: 440px;
     max-width: 440px;
-    height: 492px;
-    min-height: 492px;
-    max-height: 492px;
-    spacing: 8px;
+    height: 496px;
+    min-height: 496px;
+    max-height: 496px;
+    spacing: 16px;
 }
 
+/* 12-Column Grid Helpers (total 440px, gutter 12px) */
+.fm-grid-row {
+    width: 440px;
+    max-width: 440px;
+    spacing: 12px;
+}
+
+.fm-col-1 { width: 26px; min-width: 26px; max-width: 26px; }
+.fm-col-3 { width: 101px; min-width: 101px; max-width: 101px; }
+.fm-col-4 { width: 139px; min-width: 139px; max-width: 139px; }
+.fm-col-8 { width: 289px; min-width: 289px; max-width: 289px; }
+.fm-col-9 { width: 327px; min-width: 327px; max-width: 327px; }
+.fm-col-10 { width: 364px; min-width: 364px; max-width: 364px; }
+.fm-col-12 { width: 440px; min-width: 440px; max-width: 440px; }
+
 .fm-cal-row {
-    spacing: 4px;
+    spacing: 0px;
 }
 
 .fm-hub-popup-eco {
-    background-color: #0B0B0C;
+    background-color: #0D0D0D;
     transition-duration: 0ms;
 }
 
 .fm-nav-row {
-    spacing: 8px;
+    width: 440px;
+    max-width: 440px;
+    spacing: 12px;
 }
 
 .fm-nav-arrow {
-    background-color: #161618;
-    border: 1px solid #2A2A2D;
+    background-color: #161616;
+    border: 1px solid #2A2A2A;
     border-radius: 999px;
-    width: 28px;
-    height: 28px;
+    width: 26px;
+    height: 26px;
     color: #F2F2F2;
     transition-duration: 140ms;
 }
 
 .fm-nav-arrow:hover {
-    border-color: rgba(226, 35, 26, 0.65);
-    background-color: rgba(226, 35, 26, 0.14);
+    border-color: rgba(229, 57, 53, 0.70);
+    background-color: rgba(229, 57, 53, 0.16);
 }
 
 .fm-seg-bar {
-    background-color: #161618;
-    border: 1px solid #2A2A2D;
+    background-color: #161616;
+    border: 1px solid #2A2A2A;
     border-radius: 999px;
     padding: 3px;
     spacing: 4px;
@@ -193,7 +210,7 @@
 
 .fm-seg-btn {
     border-radius: 999px;
-    padding: 5px 12px;
+    padding: 4px 12px;
     border: 1px solid transparent;
     color: #9A9A9E;
     font-weight: 600;
@@ -206,8 +223,8 @@
 }
 
 .fm-seg-active {
-    background-color: #0B0B0C;
-    border: 1px solid rgba(226, 35, 26, 0.65);
+    background-color: #0D0D0D;
+    border: 1px solid rgba(229, 57, 53, 0.75);
     color: #F2F2F2;
 }
 
@@ -216,7 +233,7 @@
 }
 
 .fm-red-dot {
-    background-color: #E2231A;
+    background-color: #E53935;
     border-radius: 3px;
     width: 6px;
     height: 6px;
@@ -226,10 +243,11 @@
 .fm-clock-hero-card {
     width: 440px;
     max-width: 440px;
-    background-color: #161618;
-    border: 1px solid #2A2A2D;
+    background-color: #161616;
+    border: 1px solid #2A2A2A;
     border-radius: 14px;
-    padding: 8px 12px;
+    padding: 12px 16px;
+    spacing: 12px;
 }
 
 .fm-hero-time {
@@ -278,17 +296,23 @@
 .fm-cal-card {
     width: 440px;
     max-width: 440px;
-    background-color: #161618;
-    border: 1px solid #2A2A2D;
+    background-color: #161616;
+    border: 1px solid #2A2A2A;
     border-radius: 14px;
-    padding: 9px 10px;
-    spacing: 6px;
+    padding: 10px 16px;
+    spacing: 8px;
 }
 
 .fm-cal-month-title {
     font-weight: 700;
     font-size: 10pt;
     color: #F2F2F2;
+}
+
+.fm-cal-col {
+    width: 58px;
+    min-width: 58px;
+    max-width: 58px;
 }
 
 .fm-cal-dow {
@@ -305,7 +329,7 @@
     font-size: 7.5pt;
     color: #6B6B72;
     padding: 3px 2px;
-    width: 24px;
+    width: 22px;
     text-align: center;
 }
 
@@ -314,8 +338,8 @@
     min-width: 0px;
     min-height: 0px;
     padding: 0px;
-    width: 30px;
-    height: 24px;
+    width: 32px;
+    height: 22px;
     text-align: center;
     font-family: "JetBrains Mono", monospace;
     font-size: 8.5pt;
@@ -324,29 +348,29 @@
 }
 
 .fm-cal-cell:hover {
-    background-color: rgba(255, 255, 255, 0.07);
+    background-color: rgba(255, 255, 255, 0.08);
 }
 
 .fm-cal-today {
-    background-color: #E2231A;
+    background-color: #E53935;
     color: #FFFFFF;
     border-radius: 10px;
     font-weight: 700;
 }
 
 .fm-cal-today:hover {
-    background-color: #C81E16;
+    background-color: #C62828;
 }
 
 .fm-cal-selected {
-    border: 1px solid rgba(226, 35, 26, 0.85);
-    background-color: rgba(226, 35, 26, 0.16);
+    border: 1px solid rgba(229, 57, 53, 0.85);
+    background-color: rgba(229, 57, 53, 0.16);
     color: #FFFFFF;
     border-radius: 10px;
 }
 
 .fm-cal-has-agenda {
-    border-bottom: 2px solid #E2231A;
+    border-bottom: 2px solid #E53935;
 }
 
 .fm-cal-weekend {
@@ -357,15 +381,15 @@
     color: rgba(154, 154, 158, 0.35);
 }
 
-/* Agenda 14 Hari */
+/* Agenda 14 Hari (4 col tanggal + 8 col detail) */
 .fm-agenda-box {
     width: 440px;
     max-width: 440px;
-    background-color: #161618;
-    border: 1px solid #2A2A2D;
+    background-color: #161616;
+    border: 1px solid #2A2A2A;
     border-radius: 14px;
-    padding: 8px 12px;
-    spacing: 5px;
+    padding: 10px 16px;
+    spacing: 8px;
 }
 
 .fm-agenda-header {
@@ -376,22 +400,34 @@
 }
 
 .fm-agenda-scroll {
-    height: 108px;
-    min-height: 108px;
-    max-height: 108px;
+    height: 92px;
+    min-height: 92px;
+    max-height: 92px;
 }
 
 .fm-agenda-row {
-    spacing: 8px;
-    padding: 2px 4px;
+    spacing: 12px;
+    padding: 2px 0px;
     border-radius: 8px;
+}
+
+.fm-agenda-date-col {
+    width: 120px;
+    min-width: 120px;
+    max-width: 120px;
+    spacing: 6px;
+}
+
+.fm-agenda-dot-slot {
+    width: 8px;
+    min-width: 8px;
+    max-width: 8px;
 }
 
 .fm-agenda-date {
     font-family: "JetBrains Mono", monospace;
     font-size: 8.5pt;
     color: #F2F2F2;
-    min-width: 96px;
 }
 
 .fm-agenda-today {
@@ -508,9 +544,9 @@
 .fm-notif-scroll {
     width: 440px;
     max-width: 440px;
-    height: 344px;
-    min-height: 344px;
-    max-height: 344px;
+    height: 316px;
+    min-height: 316px;
+    max-height: 316px;
 }
 
 .fm-notif-bin {
@@ -607,52 +643,57 @@
 .fm-notif-empty {
     width: 440px;
     max-width: 440px;
-    height: 344px;
-    min-height: 344px;
-    max-height: 344px;
-    background-color: #161618;
-    border: 1px solid #2A2A2D;
+    height: 316px;
+    min-height: 316px;
+    max-height: 316px;
+    background-color: #161616;
+    border: 1px solid #2A2A2A;
     border-radius: 16px;
-    padding: 28px 16px;
+    padding: 24px 16px;
     spacing: 8px;
 }
 
-/* Halaman 2: Media Putar */
+/* Halaman 2: Media Putar (Switcher 12 col + Art 3 col + Info 9 col) */
+.fm-player-pills-scroll {
+    width: 440px;
+    max-width: 440px;
+}
+
 .fm-player-pills {
-    spacing: 6px;
+    spacing: 8px;
 }
 
 .fm-player-pill {
-    background-color: #0B0B0C;
-    border: 1px solid #2A2A2D;
+    background-color: #0D0D0D;
+    border: 1px solid #2A2A2A;
     border-radius: 999px;
-    padding: 3px 10px;
+    padding: 4px 12px;
     font-size: 8pt;
     color: #9A9A9E;
     transition-duration: 120ms;
 }
 
 .fm-player-pill-active {
-    border-color: rgba(226, 35, 26, 0.70);
+    border-color: rgba(229, 57, 53, 0.75);
     color: #FFFFFF;
 }
 
 .fm-media-card {
     width: 440px;
     max-width: 440px;
-    background-color: #161618;
-    border: 1px solid #2A2A2D;
+    background-color: #161616;
+    border: 1px solid #2A2A2A;
     border-radius: 16px;
-    padding: 14px;
-    spacing: 12px;
+    padding: 16px;
+    spacing: 16px;
 }
 
 .fm-media-art-box {
-    background-color: #0B0B0C;
-    border: 1px solid #2A2A2D;
-    border-radius: 12px;
-    width: 72px;
-    height: 72px;
+    background-color: #0D0D0D;
+    border: 1px solid #2A2A2A;
+    border-radius: 8px;
+    width: 88px;
+    height: 88px;
 }
 
 .fm-media-title {
@@ -671,7 +712,9 @@
 }
 
 .fm-media-meta {
-    spacing: 3px;
+    width: 308px;
+    max-width: 308px;
+    spacing: 4px;
 }
 
 .fm-media-lyric {
@@ -732,10 +775,13 @@
 .fm-media-empty {
     width: 440px;
     max-width: 440px;
-    background-color: #161618;
-    border: 1px solid #2A2A2D;
+    height: 496px;
+    min-height: 496px;
+    max-height: 496px;
+    background-color: #161616;
+    border: 1px solid #2A2A2A;
     border-radius: 16px;
-    padding: 28px 16px;
+    padding: 24px 16px;
     spacing: 8px;
 }
 
