@@ -189,6 +189,9 @@ class FlowMintClockHubApplet extends Applet.Applet {
         this._popupBuilt = false;
         this._notifCount = 0;
         this._notifications = [];
+        this._activeBanners = [];
+        this._origShowNotification = null;
+        this._bannerHooked = false;
         this._traySignalId = 0;
         this._notifSettings = null;
         this._dndSignalId = 0;
@@ -331,7 +334,7 @@ class FlowMintClockHubApplet extends Applet.Applet {
         });
         let notifBox = new St.BoxLayout({ y_align: Clutter.ActorAlign.CENTER });
         notifBox.add_actor(new St.Icon({
-            icon_name: "bell-symbolic",
+            icon_name: "preferences-system-notifications-symbolic",
             icon_type: St.IconType.SYMBOLIC,
             icon_size: 13
         }));
@@ -1363,6 +1366,333 @@ class FlowMintClockHubApplet extends Applet.Applet {
         } catch (e) {
             this._notifSettings = null;
         }
+        this._initBannerStack();
+    }
+
+    _initBannerStack() {
+        if (this._bannerHooked || !Main.messageTray) {
+            return;
+        }
+        try {
+            this._origShowNotification = Main.messageTray._showNotification;
+            this._bannerHooked = true;
+            Main.messageTray._showNotification = () => {
+                let queue = Main.messageTray._notificationQueue;
+                while (queue && queue.length > 0) {
+                    let n = queue.shift();
+                    Main.messageTray._notification = null;
+                    Main.messageTray._notificationState = 0; // State.HIDDEN
+                    if (!n || !n.actor || n._destroyed) {
+                        continue;
+                    }
+                    let dndOn = this._notifSettings && !this._notifSettings.get_boolean("display-notifications");
+                    if (dndOn) {
+                        this._onNotificationAdded(n);
+                    } else {
+                        this._pushBanner(n);
+                    }
+                }
+            };
+        } catch (e) {
+            global.logError(e);
+        }
+    }
+
+    _pushBanner(notification) {
+        if (!notification || !notification.actor || notification._destroyed) {
+            return;
+        }
+        let existing = this._activeBanners.find(b => b.notification === notification);
+        if (existing) {
+            existing.remainingMs = existing.totalMs;
+            if (!existing.hovered) {
+                this._startBannerCountdown(existing);
+            } else {
+                existing.barFill.remove_all_transitions();
+                existing.barFill.scale_x = 1.0;
+            }
+            this._layoutBannerStack();
+            return;
+        }
+
+        if (notification.actor.get_parent()) {
+            notification.actor.unparent();
+        }
+        notification.actor.remove_style_class_name("notification-applet-padding");
+        notification.actor.remove_style_class_name("fm-notif-item-wrap");
+        notification.actor.set_style("width: 316px; max-width: 316px; min-width: 0px; background-color: transparent; background-image: none; border: none; box-shadow: none; padding: 0px; margin: 0px;");
+        if (notification._table) {
+            notification._table.set_style("background-color: transparent; background-image: none; border: none; box-shadow: none; padding: 0px; margin: 0px;");
+        }
+        if (notification._timeLabel) {
+            notification._timeLabel.hide();
+        }
+
+        let card = new St.BoxLayout({
+            vertical: true,
+            style_class: "fm-banner-card",
+            reactive: true,
+            track_hover: true
+        });
+        card.set_pivot_point(0.5, 0.0);
+
+        let body = new St.Bin({ style_class: "fm-banner-body", x_align: Clutter.ActorAlign.FILL });
+        body.set_child(notification.actor);
+        card.add_actor(body);
+
+        let barTrack = new St.Bin({ style_class: "fm-banner-bar-track", x_align: Clutter.ActorAlign.START });
+        let barFill = new St.Bin({
+            style_class: "fm-banner-bar-fill",
+            style: "background-color: #E2231A; border-radius: 999px; width: 316px; height: 3px;"
+        });
+        barFill.set_pivot_point(0.0, 0.5);
+        barFill.scale_x = 1.0;
+        barTrack.set_child(barFill);
+        card.add_actor(barTrack);
+
+        let durSec = (Main.messageTray && Main.messageTray.notificationDuration) ? Main.messageTray.notificationDuration : 5;
+        let durationMs = Math.max(4000, durSec * 1000);
+
+        let entry = {
+            notification,
+            card,
+            body,
+            barFill,
+            totalMs: durationMs,
+            remainingMs: durationMs,
+            endTime: Date.now() + durationMs,
+            timerId: 0,
+            ecoTickId: 0,
+            destroyId: 0,
+            hovered: false,
+            dismissed: false
+        };
+
+        card.connect("enter-event", () => {
+            if (entry.dismissed) {
+                return Clutter.EVENT_PROPAGATE;
+            }
+            entry.hovered = true;
+            this._pauseBannerCountdown(entry);
+            return Clutter.EVENT_PROPAGATE;
+        });
+        card.connect("leave-event", () => {
+            if (entry.dismissed) {
+                return Clutter.EVENT_PROPAGATE;
+            }
+            entry.hovered = false;
+            this._startBannerCountdown(entry);
+            return Clutter.EVENT_PROPAGATE;
+        });
+
+        entry.destroyId = notification.connect("destroy", () => {
+            entry.destroyId = 0;
+            this._dismissBanner(entry, true);
+        });
+
+        Main.layoutManager.addChrome(card, { affectsInputRegion: true });
+        this._activeBanners.push(entry);
+        this._syncNotificationsUI();
+        this._layoutBannerStack();
+        this._startBannerCountdown(entry);
+    }
+
+    _pauseBannerCountdown(entry) {
+        if (entry.timerId) {
+            GLib.source_remove(entry.timerId);
+            entry.timerId = 0;
+        }
+        if (entry.ecoTickId) {
+            GLib.source_remove(entry.ecoTickId);
+            entry.ecoTickId = 0;
+        }
+        entry.remainingMs = Math.max(250, entry.endTime - Date.now());
+        entry.barFill.remove_all_transitions();
+        entry.barFill.scale_x = Math.max(0.0, Math.min(1.0, entry.remainingMs / entry.totalMs));
+    }
+
+    _startBannerCountdown(entry) {
+        if (entry.dismissed) {
+            return;
+        }
+        if (entry.timerId) {
+            GLib.source_remove(entry.timerId);
+            entry.timerId = 0;
+        }
+        if (entry.ecoTickId) {
+            GLib.source_remove(entry.ecoTickId);
+            entry.ecoTickId = 0;
+        }
+        let rem = Math.max(200, entry.remainingMs);
+        entry.endTime = Date.now() + rem;
+        entry.barFill.remove_all_transitions();
+        entry.barFill.scale_x = Math.max(0.0, Math.min(1.0, rem / entry.totalMs));
+
+        if (!this._isEcoActive()) {
+            entry.barFill.ease({
+                scale_x: 0.0,
+                duration: rem,
+                mode: Clutter.AnimationMode.LINEAR
+            });
+        } else {
+            entry.ecoTickId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 180, () => {
+                if (entry.dismissed || entry.hovered) {
+                    entry.ecoTickId = 0;
+                    return GLib.SOURCE_REMOVE;
+                }
+                let left = Math.max(0, entry.endTime - Date.now());
+                entry.barFill.scale_x = Math.max(0.0, Math.min(1.0, left / entry.totalMs));
+                if (left <= 0) {
+                    entry.ecoTickId = 0;
+                    return GLib.SOURCE_REMOVE;
+                }
+                return GLib.SOURCE_CONTINUE;
+            });
+        }
+
+        entry.timerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, rem, () => {
+            entry.timerId = 0;
+            this._dismissBanner(entry, false);
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _dismissBanner(entry, destroyedByUser) {
+        if (!entry || entry.dismissed) {
+            return;
+        }
+        entry.dismissed = true;
+        if (entry.timerId) {
+            GLib.source_remove(entry.timerId);
+            entry.timerId = 0;
+        }
+        if (entry.ecoTickId) {
+            GLib.source_remove(entry.ecoTickId);
+            entry.ecoTickId = 0;
+        }
+        if (entry.destroyId && entry.notification) {
+            try { entry.notification.disconnect(entry.destroyId); } catch (e) {}
+            entry.destroyId = 0;
+        }
+
+        let idx = this._activeBanners.indexOf(entry);
+        if (idx !== -1) {
+            this._activeBanners.splice(idx, 1);
+        }
+
+        if (entry.notification && entry.notification.actor && entry.notification.actor.get_parent() === entry.body) {
+            entry.body.remove_actor(entry.notification.actor);
+        }
+        try {
+            Main.layoutManager.removeChrome(entry.card);
+        } catch (e) {}
+        try {
+            entry.card.destroy();
+        } catch (e) {}
+
+        this._layoutBannerStack();
+
+        if (!destroyedByUser && entry.notification && !entry.notification._destroyed) {
+            this._onNotificationAdded(entry.notification);
+        } else {
+            this._syncNotificationsUI();
+        }
+    }
+
+    _layoutBannerStack() {
+        let n = this._activeBanners.length;
+        if (n === 0) {
+            return;
+        }
+        let mon = Main.layoutManager.primaryMonitor;
+        if (!mon) {
+            return;
+        }
+        const cardW = 340;
+        const xBase = mon.x + mon.width - cardW - 12;
+        const topY = mon.y + 38;
+        const bottomLimit = mon.y + mon.height - 44;
+        const gap = 8;
+        const eco = this._isEcoActive();
+
+        let heights = this._activeBanners.map((b) => {
+            let [, natH] = b.card.get_preferred_height(cardW);
+            return Math.max(72, Math.ceil(natH));
+        });
+
+        let totalH = heights.reduce((a, b) => a + b, 0) + gap * (n - 1);
+        let placements = new Array(n);
+
+        if (topY + totalH <= bottomLimit) {
+            let y = topY;
+            for (let i = 0; i < n; i++) {
+                placements[i] = { y, scaleX: 1.0, opacity: 255 };
+                y += heights[i] + gap;
+            }
+        } else {
+            // Tumpuk dari bawah ke atas; kartu lama teratas menyelip rapi seperti dek kartu agar tidak menabrak dock
+            let fullStart = n - 1;
+            let usedBottomH = heights[n - 1];
+            const minCompressedArea = Math.max(22, (n - 1) * 18);
+            while (fullStart > 0) {
+                let candidateH = usedBottomH + gap + heights[fullStart - 1];
+                let remAbove = fullStart - 1;
+                let needAbove = remAbove > 0 ? remAbove * 18 + gap : 0;
+                if (topY + needAbove + candidateH <= bottomLimit) {
+                    usedBottomH = candidateH;
+                    fullStart--;
+                } else {
+                    break;
+                }
+            }
+
+            let yBottomStart = bottomLimit - usedBottomH;
+            let y = yBottomStart;
+            for (let i = fullStart; i < n; i++) {
+                placements[i] = { y, scaleX: 1.0, opacity: 255 };
+                y += heights[i] + gap;
+            }
+
+            let compressedCount = fullStart;
+            if (compressedCount > 0) {
+                let availAbove = Math.max(24, yBottomStart - topY - gap);
+                let step = Math.max(14, Math.min(26, Math.floor(availAbove / compressedCount)));
+                for (let i = 0; i < compressedCount; i++) {
+                    let depth = compressedCount - i;
+                    let sx = Math.max(0.88, 1.0 - depth * 0.03);
+                    let op = Math.max(175, 255 - depth * 18);
+                    placements[i] = {
+                        y: topY + i * step,
+                        scaleX: sx,
+                        opacity: op
+                    };
+                }
+            }
+        }
+
+        for (let i = 0; i < n; i++) {
+            let b = this._activeBanners[i];
+            let p = placements[i];
+            b.card.raise_top();
+            if (eco) {
+                b.card.set_position(xBase, Math.round(p.y));
+                b.card.scale_x = p.scaleX;
+                b.card.opacity = p.opacity;
+            } else {
+                if (b.card.x === 0 && b.card.y === 0) {
+                    b.card.set_position(xBase, Math.round(p.y));
+                    b.card.opacity = 0;
+                }
+                b.card.ease({
+                    x: xBase,
+                    y: Math.round(p.y),
+                    scale_x: p.scaleX,
+                    opacity: p.opacity,
+                    duration: 180,
+                    mode: Clutter.AnimationMode.EASE_OUT_QUAD
+                });
+            }
+        }
     }
 
     on_applet_added_to_panel() {
@@ -1392,8 +1722,14 @@ class FlowMintClockHubApplet extends Applet.Applet {
                 this._notifications.splice(existingIdx, 1);
             } else {
                 notification._inNotificationBin = true;
+                notification.actor.add_style_class_name("notification-applet-padding");
+                notification.actor.add_style_class_name("fm-notif-item-wrap");
+                notification.actor.set_style("width: 420px; max-width: 420px; min-width: 0px; margin: 0px; background-color: #161618; background-image: none; border: 1px solid #2A2A2D; border-radius: 12px; padding: 10px 12px; box-shadow: none;");
+                if (notification._table) {
+                    notification._table.set_style("background-color: transparent; background-image: none; border: none; box-shadow: none; padding: 0px; margin: 0px;");
+                }
                 if (this._notifBin) {
-                    global.reparentActor(notification.actor, this._notifBin);
+                    this._notifBin.insert_child_at_index(notification.actor, 0);
                 }
                 if (notification._timeLabel) {
                     notification._timeLabel.show();
@@ -1411,7 +1747,10 @@ class FlowMintClockHubApplet extends Applet.Applet {
         notification.actor._parent_container = this._notifBin || null;
         notification.actor.add_style_class_name("notification-applet-padding");
         notification.actor.add_style_class_name("fm-notif-item-wrap");
-        notification.actor.set_style("width: 420px; max-width: 420px; min-width: 0px;");
+        notification.actor.set_style("width: 420px; max-width: 420px; min-width: 0px; margin: 0px; background-color: #161618; background-image: none; border: 1px solid #2A2A2D; border-radius: 12px; padding: 10px 12px; box-shadow: none;");
+        if (notification._table) {
+            notification._table.set_style("background-color: transparent; background-image: none; border: none; box-shadow: none; padding: 0px; margin: 0px;");
+        }
 
         if (this._notifBin) {
             this._notifBin.insert_child_at_index(notification.actor, 0);
@@ -1551,17 +1890,20 @@ class FlowMintClockHubApplet extends Applet.Applet {
     }
 
     _syncNotificationsUI() {
-        let count = this._notifications.length;
-        this._setNotificationCount(count);
+        let badgeCount = this._notifications.filter(n => n && !n._destroyed).length;
+        this._setNotificationCount(badgeCount);
         if (!this._popupBuilt || !this._notifCountLabel) {
             return;
         }
-        this._notifCountLabel.set_text(count === 0 ? "Pemberitahuan" : `${count} pemberitahuan`);
+        let listCount = this._notifBin
+            ? this._notifications.filter(n => n && !n._destroyed && n.actor && n.actor.get_parent() === this._notifBin).length
+            : badgeCount;
+        this._notifCountLabel.set_text(listCount === 0 ? "Pemberitahuan" : `${listCount} pemberitahuan`);
         if (this._clearNotifBtnWrap) {
-            this._clearNotifBtnWrap.visible = (count > 0);
+            this._clearNotifBtnWrap.visible = (listCount > 0);
         }
-        this._notifScroll.visible = (count > 0);
-        this._notifEmptyBox.visible = (count === 0);
+        this._notifScroll.visible = (listCount > 0);
+        this._notifEmptyBox.visible = (listCount === 0);
         this._notifBin.queue_relayout();
     }
 
@@ -2078,6 +2420,17 @@ class FlowMintClockHubApplet extends Applet.Applet {
             } catch (e) {}
             this._ecoMonitor = null;
             this._ecoMonId = 0;
+        }
+        if (this._bannerHooked && Main.messageTray && this._origShowNotification) {
+            Main.messageTray._showNotification = this._origShowNotification;
+            this._origShowNotification = null;
+            this._bannerHooked = false;
+        }
+        if (this._activeBanners && this._activeBanners.length > 0) {
+            for (let b of this._activeBanners.slice()) {
+                this._dismissBanner(b, true);
+            }
+            this._activeBanners = [];
         }
         if (this._traySignalId && Main.messageTray) {
             try {

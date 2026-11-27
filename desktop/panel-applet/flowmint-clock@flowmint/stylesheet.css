@@ -493,7 +493,17 @@
     spacing: 8px;
 }
 
-.fm-notif-item-wrap,
+.fm-notif-item-wrap {
+    width: 420px;
+    max-width: 420px;
+    min-width: 0px;
+    margin: 0px;
+    padding: 0px;
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
+}
+
 .fm-notif-bin #notification,
 .fm-notif-bin .notification {
     width: 420px;
@@ -503,7 +513,69 @@
     background-color: #161618;
     border: 1px solid #2A2A2D;
     border-radius: 12px;
-    padding: 8px 10px;
+    padding: 10px 12px;
+    box-shadow: none;
+}
+
+.fm-notif-bin .notification-button,
+.fm-banner-card .notification-button {
+    background-color: #0B0B0C;
+    border: 1px solid #2A2A2D;
+    border-radius: 8px;
+    padding: 4px 10px;
+    color: #F2F2F2;
+    font-size: 8.5pt;
+    transition-duration: 120ms;
+}
+
+.fm-notif-bin .notification-button:hover,
+.fm-banner-card .notification-button:hover {
+    border-color: rgba(226, 35, 26, 0.70);
+    background-color: rgba(226, 35, 26, 0.14);
+    color: #FFFFFF;
+}
+
+/* Banner Notifikasi Bertumpuk (pojok kanan atas, bebas tumpang tindih popup) */
+.fm-banner-card {
+    width: 340px;
+    max-width: 340px;
+    min-width: 340px;
+    background-color: rgba(11, 11, 12, 0.94);
+    border: 1px solid #2A2A2D;
+    border-radius: 14px;
+    padding: 0px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+}
+
+.fm-banner-body {
+    padding: 10px 12px 8px 12px;
+}
+
+.fm-banner-card #notification,
+.fm-banner-card .notification {
+    width: 316px;
+    max-width: 316px;
+    min-width: 0px;
+    margin: 0px;
+    padding: 0px;
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
+}
+
+.fm-banner-bar-track {
+    width: 316px;
+    height: 3px;
+    background-color: #232327;
+    margin: 0px 12px 10px 12px;
+    border-radius: 999px;
+}
+
+.fm-banner-bar-fill {
+    width: 316px;
+    height: 3px;
+    background-color: #E2231A;
+    border-radius: 999px;
 }
 
 .fm-notif-empty {
