@@ -2,5 +2,6 @@
   "uuid": "flowmint-clock@flowmint",
   "name": "FlowMint Clock Hub",
   "description": "Panel atas terpadu FlowMint: tombol daya, jam-tanggal bertumpuk, badge notifikasi, dan popup Kalender, Notifikasi, serta Media.",
+  "role": "notifications",
   "max-instances": 1
 }

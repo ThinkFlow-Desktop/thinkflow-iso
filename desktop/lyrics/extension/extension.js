@@ -119,13 +119,34 @@ function _applySideLayout(side) {
     }
 }
 
+function _detectScript(text) {
+    if (!text) return "latin";
+    if (/[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/.test(text)) return "arabic";
+    if (/[\u3040-\u30FF\u4E00-\u9FFF\u3400-\u4DBF\uAC00-\uD7AF]/.test(text)) return "cjk";
+    return "latin";
+}
+
 function _animateLineChange(newText, kind) {
     if (!_label) return;
     let wasNull = (_lastLine === null);
     _label.remove_all_transitions();
     _label.set_text(newText || "");
-    _label.set_style_class_name(kind === "lyric" ? "flowmint-lyrics-text" : "flowmint-lyrics-note");
-    _label.set_style("font-size: " + _bodySizePt + "pt;");
+    if (kind === "lyric") {
+        let scr = _detectScript(newText);
+        if (scr === "arabic") {
+            _label.set_style_class_name("flowmint-lyrics-text flowmint-lyrics-ar");
+            _label.set_style("font-size: 11.5pt;");
+        } else if (scr === "cjk") {
+            _label.set_style_class_name("flowmint-lyrics-text flowmint-lyrics-cjk");
+            _label.set_style("font-size: 10pt;");
+        } else {
+            _label.set_style_class_name("flowmint-lyrics-text");
+            _label.set_style("font-size: 10pt;");
+        }
+    } else {
+        _label.set_style_class_name("flowmint-lyrics-note");
+        _label.set_style("font-size: 10pt;");
+    }
     _reposition();
 
     if (wasNull || !newText) {
