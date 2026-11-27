@@ -697,6 +697,7 @@ class FlowMintClockHubApplet extends Applet.Applet {
 
         this._applyEcoPopupStyle();
         this._updateClockText();
+        this._syncNotificationsUI();
         this._switchPage("calendar", false);
     }
 
@@ -895,7 +896,7 @@ class FlowMintClockHubApplet extends Applet.Applet {
         page.add_actor(calCard);
 
         // 3. Agenda 14 Hari Ke Depan + Tombol "+ Tambah" (membuka sub-halaman khusus tanpa memperbesar popup)
-        this._agendaBox = new St.BoxLayout({ vertical: true, style_class: "fm-agenda-box" });
+        this._agendaBox = new St.BoxLayout({ vertical: true, style_class: "fm-agenda-box", y_expand: true });
         let agHdrRow = new St.BoxLayout({ y_align: Clutter.ActorAlign.CENTER });
         agHdrRow.add_actor(new St.Label({ text: "14 HARI KE DEPAN", style_class: "fm-agenda-header", x_expand: true }));
         this._agendaStatusLabel = new St.Label({ text: "Tak ada acara", style_class: "fm-muted", style: "font-size: 8pt; margin-right: 8px;" });
@@ -1724,7 +1725,7 @@ class FlowMintClockHubApplet extends Applet.Applet {
                 notification._inNotificationBin = true;
                 notification.actor.add_style_class_name("notification-applet-padding");
                 notification.actor.add_style_class_name("fm-notif-item-wrap");
-                notification.actor.set_style("width: 420px; max-width: 420px; min-width: 0px; margin: 0px; background-color: #161618; background-image: none; border: 1px solid #2A2A2D; border-radius: 12px; padding: 10px 12px; box-shadow: none;");
+                notification.actor.set_style("width: 432px; max-width: 432px; min-width: 0px; margin: 0px; background-color: #161618; background-image: none; border: 1px solid #2A2A2D; border-radius: 12px; padding: 10px 12px; box-shadow: none;");
                 if (notification._table) {
                     notification._table.set_style("background-color: transparent; background-image: none; border: none; box-shadow: none; padding: 0px; margin: 0px;");
                 }
@@ -1747,7 +1748,7 @@ class FlowMintClockHubApplet extends Applet.Applet {
         notification.actor._parent_container = this._notifBin || null;
         notification.actor.add_style_class_name("notification-applet-padding");
         notification.actor.add_style_class_name("fm-notif-item-wrap");
-        notification.actor.set_style("width: 420px; max-width: 420px; min-width: 0px; margin: 0px; background-color: #161618; background-image: none; border: 1px solid #2A2A2D; border-radius: 12px; padding: 10px 12px; box-shadow: none;");
+        notification.actor.set_style("width: 432px; max-width: 432px; min-width: 0px; margin: 0px; background-color: #161618; background-image: none; border: 1px solid #2A2A2D; border-radius: 12px; padding: 10px 12px; box-shadow: none;");
         if (notification._table) {
             notification._table.set_style("background-color: transparent; background-image: none; border: none; box-shadow: none; padding: 0px; margin: 0px;");
         }
@@ -1802,7 +1803,7 @@ class FlowMintClockHubApplet extends Applet.Applet {
         page.add_actor(dndRow);
 
         // Daftar Notifikasi (scroll) + Keadaan Kosong
-        this._notifScroll = new St.ScrollView({ style_class: "fm-notif-scroll", x_fill: true, y_fill: true });
+        this._notifScroll = new St.ScrollView({ style_class: "fm-notif-scroll", x_fill: true, y_fill: true, y_expand: true });
         this._notifScroll.set_policy(St.PolicyType.NEVER, St.PolicyType.AUTOMATIC);
         this._notifScroll.set_clip_to_allocation(true);
         let vscroll = this._notifScroll.get_vscroll_bar();
@@ -1822,7 +1823,12 @@ class FlowMintClockHubApplet extends Applet.Applet {
                     n.actor.unparent();
                 }
                 n.actor._parent_container = this._notifBin;
-                n.actor.set_style("width: 420px; max-width: 420px; min-width: 0px;");
+                n.actor.add_style_class_name("notification-applet-padding");
+                n.actor.add_style_class_name("fm-notif-item-wrap");
+                n.actor.set_style("width: 432px; max-width: 432px; min-width: 0px; margin: 0px; background-color: #161618; background-image: none; border: 1px solid #2A2A2D; border-radius: 12px; padding: 10px 12px; box-shadow: none;");
+                if (n._table) {
+                    n._table.set_style("background-color: transparent; background-image: none; border: none; box-shadow: none; padding: 0px; margin: 0px;");
+                }
                 this._notifBin.add_actor(n.actor);
             }
         }
@@ -1831,7 +1837,8 @@ class FlowMintClockHubApplet extends Applet.Applet {
             vertical: true,
             style_class: "fm-notif-empty",
             x_align: Clutter.ActorAlign.CENTER,
-            y_align: Clutter.ActorAlign.CENTER
+            y_align: Clutter.ActorAlign.CENTER,
+            y_expand: true
         });
         this._notifEmptyBox.add_actor(new St.Icon({
             icon_name: "preferences-system-notifications-symbolic",
@@ -1892,7 +1899,7 @@ class FlowMintClockHubApplet extends Applet.Applet {
     _syncNotificationsUI() {
         let badgeCount = this._notifications.filter(n => n && !n._destroyed).length;
         this._setNotificationCount(badgeCount);
-        if (!this._popupBuilt || !this._notifCountLabel) {
+        if (!this._notifCountLabel) {
             return;
         }
         let listCount = this._notifBin
