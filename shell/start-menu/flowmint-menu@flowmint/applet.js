@@ -24,6 +24,8 @@ class FlowMintMenuApplet extends Applet.TextIconApplet {
         this.metadata = metadata;
         this.setAllowedLayout(Applet.AllowedLayout.BOTH);
         this._ensureAppletStylesheet();
+        const themeCtx = St.ThemeContext.get_for_stage(global.stage);
+        this._themeCtxChangedId = themeCtx ? themeCtx.connect("changed", () => this._ensureAppletStylesheet()) : 0;
         this._themeSetId = Main.themeManager ? Main.themeManager.connect("theme-set", () => this._ensureAppletStylesheet()) : 0;
 
         this.settings = new Settings.AppletSettings(this, metadata.uuid, instanceId);
@@ -106,15 +108,20 @@ class FlowMintMenuApplet extends Applet.TextIconApplet {
     _ensureAppletStylesheet() {
         try {
             if (!this.metadata || !this.metadata.path) return;
+            const cssPath = `${this.metadata.path}/stylesheet.css`;
+            if (!GLib.file_test(cssPath, GLib.FileTest.EXISTS)) return;
             const theme = St.ThemeContext.get_for_stage(global.stage).get_theme();
-            const cssFile = Gio.File.new_for_path(`${this.metadata.path}/stylesheet.css`);
-            if (theme && cssFile.query_exists(null)) {
-                theme.load_stylesheet(cssFile);
+            if (theme) {
+                theme.load_stylesheet(cssPath);
             }
         } catch (_e) {}
     }
 
     on_applet_removed_from_panel() {
+        if (this._themeCtxChangedId) {
+            try { St.ThemeContext.get_for_stage(global.stage).disconnect(this._themeCtxChangedId); } catch (_e) {}
+            this._themeCtxChangedId = 0;
+        }
         if (this._themeSetId && Main.themeManager) {
             try { Main.themeManager.disconnect(this._themeSetId); } catch (_e) {}
             this._themeSetId = 0;

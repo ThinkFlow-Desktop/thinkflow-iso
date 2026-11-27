@@ -62,10 +62,11 @@ stage {
 .grouped-window-list-item-box:hover,
 .window-list-item-box:hover {
     background-color: transparent;
+    background-image: none;
     border: none;
     box-shadow: none;
     padding: 0px 4px 4px 4px;
-    icon-shadow: 0 2px 8px rgba(255, 255, 255, 0.35);
+    icon-shadow: 0 2px 8px rgba(255, 255, 255, 0.40);
 }
 
 .grouped-window-list-item-box:active,
@@ -73,35 +74,40 @@ stage {
 .window-list-item-box:active,
 .window-list-item-box:checked {
     background-color: transparent;
+    background-image: none;
     border: none;
     box-shadow: none;
-    icon-shadow: 0 0 6px rgba(226, 35, 26, 0.75);
+    icon-shadow: 0 0 6px rgba(226, 35, 26, 0.85);
 }
 
 .grouped-window-list-item-box:focus,
 .window-list-item-box:focus {
     background-color: transparent;
+    background-image: none;
     border: none;
     box-shadow: none;
-    icon-shadow: 0 0 10px rgba(226, 35, 26, 1.0);
+    icon-shadow: 0 0 11px rgba(226, 35, 26, 1.0);
 }
 
 .grouped-window-list-item-box:focus:hover,
 .window-list-item-box:focus:hover {
     background-color: transparent;
+    background-image: none;
     border: none;
     box-shadow: none;
     padding: 0px 4px 4px 4px;
-    icon-shadow: 0 0 11px rgba(226, 35, 26, 1.0);
+    icon-shadow: 0 0 12px rgba(226, 35, 26, 1.0);
 }
 
 .grouped-window-list-box {
-    background-color: rgba(22, 22, 24, 0.78);
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    border-radius: 14px;
-    padding: 1px 8px;
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    border-radius: 0px;
+    box-shadow: none;
+    padding: 0px 4px;
     margin-bottom: 10px;
-    spacing: 4px;
+    spacing: 6px;
 }
 
 .workspace-button {
