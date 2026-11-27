@@ -13,6 +13,7 @@
       <Filename>flowmint-taskmanager.desktop</Filename>
       <Filename>flowmint-files.desktop</Filename>
       <Filename>flowmint-android-window.desktop</Filename>
+      <Filename>flowmint-power.desktop</Filename>
       <Filename>nectarlink.desktop</Filename>
     </Include>
   </Menu>

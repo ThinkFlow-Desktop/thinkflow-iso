@@ -250,6 +250,92 @@ class TestPhase3(unittest.TestCase):
             )
             self.assertEqual(renamed, ["2026_liburan_a_hd_01.jpg", "2026_liburan_b_hd_02.jpg"])
 
+    def test_power_management_backend(self):
+        pm = load_module("flowmint_power", REPO_ROOT / "apps/power/flowmint_power.py")
+        self.assertEqual(pm.allowed_profiles_for_power_source(True), ("full", "balance", "super_eco"))
+        self.assertEqual(pm.allowed_profiles_for_power_source(False), ("balance", "super_eco"))
+        self.assertEqual(pm.auto_profile_for_power_source(True), "full")
+        self.assertEqual(pm.auto_profile_for_power_source(False), "super_eco")
+
+        with self.assertRaises(ValueError):
+            pm.build_power_profile_commands("full", on_ac=False)
+        full_cmds = pm.build_power_profile_commands("full", on_ac=True)
+        self.assertEqual(full_cmds["tlp_cmd"], ["pkexec", "tlp", "ac"])
+        self.assertEqual(full_cmds["eco_cmd"], ["flowmint-eco", "off"])
+        eco_cmds = pm.build_power_profile_commands("super_eco", on_ac=False)
+        self.assertEqual(eco_cmds["tlp_cmd"], ["pkexec", "tlp", "bat"])
+        self.assertEqual(eco_cmds["eco_cmd"], ["flowmint-eco", "on"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            ac_dir = root / "AC"
+            bat_dir = root / "BAT0"
+            ac_dir.mkdir()
+            bat_dir.mkdir()
+
+            (ac_dir / "uevent").write_text("POWER_SUPPLY_NAME=AC\nPOWER_SUPPLY_TYPE=Mains\nPOWER_SUPPLY_ONLINE=0\n", encoding="utf-8")
+            (bat_dir / "uevent").write_text(
+                "POWER_SUPPLY_NAME=BAT0\n"
+                "POWER_SUPPLY_TYPE=Battery\n"
+                "POWER_SUPPLY_STATUS=Discharging\n"
+                "POWER_SUPPLY_VOLTAGE_NOW=11404000\n"
+                "POWER_SUPPLY_VOLTAGE_MIN_DESIGN=10800000\n"
+                "POWER_SUPPLY_POWER_NOW=15000000\n"
+                "POWER_SUPPLY_ENERGY_FULL_DESIGN=47520000\n"
+                "POWER_SUPPLY_ENERGY_FULL=38000000\n"
+                "POWER_SUPPLY_ENERGY_NOW=19000000\n"
+                "POWER_SUPPLY_CAPACITY=50\n"
+                "POWER_SUPPLY_CYCLE_COUNT=0\n"
+                "POWER_SUPPLY_MANUFACTURER=SANYO\n"
+                "POWER_SUPPLY_MODEL_NAME=45N1159\n",
+                encoding="utf-8",
+            )
+            tel_bat = pm.read_power_telemetry(root)
+            self.assertFalse(tel_bat["on_ac"])
+            self.assertEqual(tel_bat["capacity_pct"], 50)
+            self.assertEqual(tel_bat["power_out_w"], 15.0)
+            self.assertEqual(tel_bat["power_in_w"], 0.0)
+            self.assertEqual(tel_bat["cycle_text"], "Tidak tersedia")
+            self.assertFalse(tel_bat["charge_thresholds"]["supported"])
+            eta_txt, _ = pm.format_eta_text(tel_bat["eta_hours"], tel_bat["status"], on_ac=False, capacity_pct=50)
+            self.assertIn("sisa", eta_txt)
+
+            # Charge-only fallback must multiply by voltage_min_design (NOT voltage_now)
+            (bat_dir / "uevent").write_text(
+                "POWER_SUPPLY_NAME=BAT0\n"
+                "POWER_SUPPLY_TYPE=Battery\n"
+                "POWER_SUPPLY_STATUS=Charging\n"
+                "POWER_SUPPLY_VOLTAGE_NOW=12600000\n"
+                "POWER_SUPPLY_VOLTAGE_MIN_DESIGN=10800000\n"
+                "POWER_SUPPLY_CHARGE_FULL_DESIGN=4400000\n"
+                "POWER_SUPPLY_CHARGE_FULL=2200000\n"
+                "POWER_SUPPLY_CHARGE_NOW=2200000\n"
+                "POWER_SUPPLY_CAPACITY=100\n",
+                encoding="utf-8",
+            )
+            (ac_dir / "uevent").write_text("POWER_SUPPLY_NAME=AC\nPOWER_SUPPLY_TYPE=Mains\nPOWER_SUPPLY_ONLINE=1\n", encoding="utf-8")
+            (bat_dir / "charge_control_start_threshold").write_text("40\n", encoding="utf-8")
+            (bat_dir / "charge_control_end_threshold").write_text("80\n", encoding="utf-8")
+            tel_chg = pm.read_power_telemetry(root)
+            self.assertEqual(tel_chg["health_pct"], 50.0)
+            self.assertAlmostEqual(tel_chg["energy_full_wh"], 2.2 * 10.8, places=2)
+            self.assertTrue(tel_chg["is_full"])
+            self.assertEqual(tel_chg["status_label"], "Penuh · tersambung AC")
+            self.assertEqual(tel_chg["charge_thresholds"], {"supported": True, "start": 40, "stop": 80})
+            self.assertEqual(pm.format_eta_text(None, "Charging", on_ac=True, capacity_pct=100)[0], "Penuh")
+
+            agg = pm.aggregate_power_processes(
+                20.0,
+                raw_rows=[(1, "brave", 30.0, 200.0), (2, "brave", 10.0, 100.0), (3, "python3", 10.0, 50.0)],
+            )
+            self.assertEqual(agg[0]["label"], "Brave (2)")
+            self.assertEqual(agg[0]["cpu"], 40.0)
+            self.assertEqual(agg[0]["est_w"], 16.0)
+
+            desc = pm.describe_profile_effects("super_eco", False, {"gov_bat": "powersave", "boost_bat": "0", "max_perf_bat": "55", "gov_ac": "powersave", "boost_ac": "0", "max_perf_ac": "75", "lyrics_enabled": True, "viz_installed": True})
+            self.assertIn("Visualizer", desc)
+            self.assertNotIn("Viz", desc)
+
     def test_phase3_scripts_syntax(self):
         for name in ("install-phase3.sh", "rollback-phase3.sh"):
             sh = REPO_ROOT / "scripts" / name

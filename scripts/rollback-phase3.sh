@@ -7,9 +7,11 @@ set -euo pipefail
 rm -f "${HOME}/.local/bin/flowmint-taskmanager" \
       "${HOME}/.local/bin/flowmint-settings" \
       "${HOME}/.local/bin/flowmint-files" \
+      "${HOME}/.local/bin/flowmint-power" \
       "${HOME}/.local/share/applications/flowmint-taskmanager.desktop" \
       "${HOME}/.local/share/applications/flowmint-settings.desktop" \
       "${HOME}/.local/share/applications/flowmint-files.desktop" \
+      "${HOME}/.local/share/applications/flowmint-power.desktop" \
       "${HOME}/.local/share/dbus-1/services/org.freedesktop.FileManager1.service"
 
 if command -v xdg-mime >/dev/null 2>&1; then

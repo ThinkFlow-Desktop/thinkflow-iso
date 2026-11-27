@@ -13,13 +13,20 @@ mkdir -p "${HOME}/.local/bin" "${HOME}/.local/share/applications"
 cp "${REPO_ROOT}/apps/task-manager/flowmint_taskmanager.py" "${HOME}/.local/bin/flowmint-taskmanager"
 cp "${REPO_ROOT}/apps/settings/flowmint_settings.py" "${HOME}/.local/bin/flowmint-settings"
 cp "${REPO_ROOT}/apps/files/flowmint_files.py" "${HOME}/.local/bin/flowmint-files"
-chmod +x "${HOME}/.local/bin/flowmint-taskmanager" "${HOME}/.local/bin/flowmint-settings" "${HOME}/.local/bin/flowmint-files"
+cp "${REPO_ROOT}/apps/power/flowmint_power.py" "${HOME}/.local/bin/flowmint-power"
+chmod +x "${HOME}/.local/bin/flowmint-taskmanager" "${HOME}/.local/bin/flowmint-settings" "${HOME}/.local/bin/flowmint-files" "${HOME}/.local/bin/flowmint-power"
 
-# 2. Install .desktop launchers with absolute Exec path
+# 2. Install FlowMint Power icon + .desktop launchers with absolute Exec path
+if [[ -f "${REPO_ROOT}/shell/icons/build_icons.py" ]]; then
+    python3 "${REPO_ROOT}/shell/icons/build_icons.py" "${HOME}/.local/share/icons/FlowMint" >/dev/null 2>&1 || true
+    python3 "${REPO_ROOT}/shell/icons/build_icons.py" "${HOME}/.local/share/icons/hicolor" >/dev/null 2>&1 || true
+    command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -f -t "${HOME}/.local/share/icons/hicolor" >/dev/null 2>&1 || true
+fi
 for pair in \
     "flowmint-taskmanager.desktop:flowmint-taskmanager" \
     "flowmint-settings.desktop:flowmint-settings" \
-    "flowmint-files.desktop:flowmint-files"; do
+    "flowmint-files.desktop:flowmint-files" \
+    "flowmint-power.desktop:flowmint-power"; do
     file="${pair%%:*}"
     bin="${pair##*:}"
     sed "s|Exec=${bin}|Exec=${HOME}/.local/bin/${bin}|g" \

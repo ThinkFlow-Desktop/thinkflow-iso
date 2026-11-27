@@ -13,6 +13,7 @@ ICONS: dict[str, str] = {
     "eshare": '<rect x="6" y="10" width="36" height="24" rx="4"/><path d="M16 40h16M24 34v6M18 22l6-6 6 6M24 16v12"/>',
     "phone": '<rect x="13" y="5" width="22" height="38" rx="4"/><line x1="21" y1="37" x2="27" y2="37"/>',
     "claude": '<circle cx="24" cy="24" r="3" fill="#F2F2F2"/><path d="M24 7v9M24 32v9M7 24h9M32 24h9M12 12l6.4 6.4M29.6 29.6L36 36M36 12l-6.4 6.4M18.4 29.6L12 36"/>',
+    "flowmint-power": '<rect x="6" y="13" width="32" height="22" rx="4"/><line x1="42" y1="20" x2="42" y2="28"/><polygon points="24,16 17,25 23,25 21,32 29,23 23,23" fill="#F2F2F2" stroke="none"/>',
 }
 
 

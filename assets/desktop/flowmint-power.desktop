@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[Desktop Entry]
+Type=Application
+Name=FlowMint Power Management
+Comment=Pengaturan daya TLP (Full Power, Balance, Super Hemat) dan grafik pemantau daya
+Exec=flowmint-power
+Icon=flowmint-power
+Terminal=false
+Categories=System;Settings;
