@@ -522,17 +522,38 @@ class FlowMintClockHubApplet extends Applet.Applet {
     }
 
     _applyFontSizes() {
-        let timePt = Number(this.clockFontSize) || 10;
-        let datePt = Number(this.dateFontSize) || 7;
-        this._timeLabel.set_style(`font-size: ${timePt}pt; line-height: 1.05;`);
-        this._dateLabel.set_style(`font-size: ${datePt}pt; line-height: 1.05;`);
+        let timePt = Number(this.clockFontSize) || 8.5;
+        let datePt = Number(this.dateFontSize) || 6.5;
+        this._timeLabel.set_style(`font-size: ${timePt}pt; line-height: 1.0;`);
+        this._dateLabel.set_style(`font-size: ${datePt}pt; line-height: 1.0;`);
+    }
+
+    _makePillBtn(text, extraClass, onClick) {
+        let cls = "fm-pill-btn" + (extraClass ? " " + extraClass : "");
+        let btn = new St.Button({
+            style_class: cls,
+            reactive: true,
+            can_focus: true,
+            y_align: Clutter.ActorAlign.CENTER
+        });
+        btn.set_child(new St.Label({
+            text: text,
+            x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.CENTER
+        }));
+        if (onClick) {
+            btn.connect("clicked", onClick);
+        }
+        return btn;
     }
 
     _buildPopupLazy() {
         this._popupRoot = new St.BoxLayout({
             vertical: true,
-            style_class: "fm-hub-popup"
+            style_class: "fm-hub-popup",
+            can_focus: true
         });
+        this._popupRoot.set_clip_to_allocation(true);
 
         // Header navigasi: [‹] [● Kalender | Media | Notifikasi] [›]
         let navRow = new St.BoxLayout({
@@ -569,16 +590,19 @@ class FlowMintClockHubApplet extends Applet.Applet {
         navRow.add_actor(nextPageBtn);
         this._popupRoot.add_actor(navRow);
 
-        // Kontainer 3 halaman
+        // Kontainer 3 halaman + sub-halaman khusus Tambah Agenda
         this._pageHost = new St.BoxLayout({ vertical: true, x_expand: true });
         this._pages.calendar = this._buildCalendarPage();
         this._pages.media = this._buildMediaPage();
         this._pages.notifications = this._buildNotificationsPage();
+        this._agendaCreatePage = this._buildAgendaCreatePage();
+        this._agendaCreatePage.visible = false;
 
         for (let pageId of PAGE_ORDER) {
             this._pages[pageId].visible = (pageId === "calendar");
             this._pageHost.add_actor(this._pages[pageId]);
         }
+        this._pageHost.add_actor(this._agendaCreatePage);
         this._popupRoot.add_actor(this._pageHost);
         this.menu.addActor(this._popupRoot);
         this.menu.actor.connect("key-press-event", (actor, ev) => this._onMenuKeyPress(actor, ev));
@@ -592,22 +616,16 @@ class FlowMintClockHubApplet extends Applet.Applet {
     _onMenuKeyPress(_actor, event) {
         let sym = event.get_key_symbol();
         if (sym === Clutter.KEY_Escape) {
-            if (this._agendaFormBox && this._agendaFormBox.visible) {
-                this._agendaFormBox.hide();
+            if (this._agendaCreatePage && this._agendaCreatePage.visible) {
+                this._closeAgendaCreatePage();
                 return Clutter.EVENT_STOP;
             }
             this.menu.close();
             return Clutter.EVENT_STOP;
         }
-        // Jangan cegat Panah/Tab saat fokus berada di dalam input teks Agenda
-        if (this._agendaFormBox && this._agendaFormBox.visible) {
-            let focusActor = global.stage.get_key_focus();
-            if (focusActor && (
-                (this._agendaTitleEntry && (focusActor === this._agendaTitleEntry || focusActor === this._agendaTitleEntry.clutter_text)) ||
-                (this._agendaTimeEntry && (focusActor === this._agendaTimeEntry || focusActor === this._agendaTimeEntry.clutter_text))
-            )) {
-                return Clutter.EVENT_PROPAGATE;
-            }
+        // Jangan cegat Panah/Tab saat fokus berada di dalam sub-halaman Tambah Agenda
+        if (this._agendaCreatePage && this._agendaCreatePage.visible) {
+            return Clutter.EVENT_PROPAGATE;
         }
         if (sym === Clutter.KEY_Tab) {
             this._stepPage(1);
@@ -680,6 +698,9 @@ class FlowMintClockHubApplet extends Applet.Applet {
 
         this._activePage = pageId;
         this.lastActiveTab = pageId;
+        if (this._agendaCreatePage) {
+            this._agendaCreatePage.visible = false;
+        }
 
         for (let id of PAGE_ORDER) {
             let active = (id === pageId);
@@ -752,8 +773,7 @@ class FlowMintClockHubApplet extends Applet.Applet {
         heroLeft.add_actor(this._heroTimeLabel);
         heroLeft.add_actor(this._heroDateLabel);
 
-        let todayBtn = new St.Button({ label: "Hari ini", style_class: "fm-pill-btn", reactive: true, can_focus: true, y_align: Clutter.ActorAlign.CENTER });
-        todayBtn.connect("clicked", () => this._resetToToday());
+        let todayBtn = this._makePillBtn("Hari ini", "", () => this._resetToToday());
 
         hero.add_actor(heroLeft);
         hero.add_actor(todayBtn);
@@ -787,39 +807,15 @@ class FlowMintClockHubApplet extends Applet.Applet {
         calCard.add_actor(this._calGridBox);
         page.add_actor(calCard);
 
-        // 3. Agenda 14 Hari Ke Depan + Tombol "+ Tambah" & Form Inline
+        // 3. Agenda 14 Hari Ke Depan + Tombol "+ Tambah" (membuka sub-halaman khusus tanpa memperbesar popup)
         this._agendaBox = new St.BoxLayout({ vertical: true, style_class: "fm-agenda-box" });
         let agHdrRow = new St.BoxLayout({ y_align: Clutter.ActorAlign.CENTER });
         agHdrRow.add_actor(new St.Label({ text: "14 HARI KE DEPAN", style_class: "fm-agenda-header", x_expand: true }));
         this._agendaStatusLabel = new St.Label({ text: "Tak ada acara", style_class: "fm-muted", style: "font-size: 8pt; margin-right: 8px;" });
-        let addAgBtn = new St.Button({ label: "+ Tambah", style_class: "fm-pill-btn", reactive: true, can_focus: true, y_align: Clutter.ActorAlign.CENTER });
-        addAgBtn.connect("clicked", () => this._toggleAgendaForm());
+        let addAgBtn = this._makePillBtn("+ Tambah", "", () => this._openAgendaCreatePage());
         agHdrRow.add_actor(this._agendaStatusLabel);
         agHdrRow.add_actor(addAgBtn);
         this._agendaBox.add_actor(agHdrRow);
-
-        // Form tambah agenda lokal (~/.config/flowmint/agenda.json)
-        this._agendaFormBox = new St.BoxLayout({ vertical: true, style_class: "fm-agenda-form", visible: false });
-        this._agendaTargetLbl = new St.Label({ text: "", style_class: "fm-muted", style: "font-size: 8pt;" });
-        let entryRow = new St.BoxLayout({ style_class: "fm-cal-row" });
-        this._agendaTimeEntry = new St.Entry({ hint_text: "Jam (09:00)", style_class: "fm-agenda-entry", style: "width: 92px;" });
-        this._agendaTitleEntry = new St.Entry({ hint_text: "Tulis agenda baru...", style_class: "fm-agenda-entry", x_expand: true });
-        this._agendaTitleEntry.clutter_text.connect("activate", () => this._saveAgendaFromForm());
-        entryRow.add_actor(this._agendaTimeEntry);
-        entryRow.add_actor(this._agendaTitleEntry);
-
-        let formBtns = new St.BoxLayout({ style_class: "fm-cal-row", x_align: Clutter.ActorAlign.END });
-        let cancelAgBtn = new St.Button({ label: "Batal", style_class: "fm-pill-btn", reactive: true, can_focus: true });
-        cancelAgBtn.connect("clicked", () => this._agendaFormBox.hide());
-        let saveAgBtn = new St.Button({ label: "Simpan", style_class: "fm-pill-btn fm-pill-accent", reactive: true, can_focus: true });
-        saveAgBtn.connect("clicked", () => this._saveAgendaFromForm());
-        formBtns.add_actor(cancelAgBtn);
-        formBtns.add_actor(saveAgBtn);
-
-        this._agendaFormBox.add_actor(this._agendaTargetLbl);
-        this._agendaFormBox.add_actor(entryRow);
-        this._agendaFormBox.add_actor(formBtns);
-        this._agendaBox.add_actor(this._agendaFormBox);
 
         let agScroll = new St.ScrollView({ style_class: "fm-agenda-scroll" });
         agScroll.set_policy(St.PolicyType.NEVER, St.PolicyType.AUTOMATIC);
@@ -843,40 +839,127 @@ class FlowMintClockHubApplet extends Applet.Applet {
         return page;
     }
 
-    _toggleAgendaForm() {
-        if (!this._agendaFormBox) {
+    _buildAgendaCreatePage() {
+        let page = new St.BoxLayout({ vertical: true, style_class: "fm-page-col" });
+
+        let hdr = new St.BoxLayout({ y_align: Clutter.ActorAlign.CENTER });
+        let backBtn = this._makePillBtn("← Kembali", "", () => this._closeAgendaCreatePage());
+        hdr.add_actor(backBtn);
+        hdr.add_actor(new St.Label({
+            text: "Tambah Agenda Baru",
+            style: "font-weight: 700; font-size: 10.5pt; margin-left: 10px;",
+            x_expand: true
+        }));
+        page.add_actor(hdr);
+
+        let card = new St.BoxLayout({ vertical: true, style_class: "fm-cal-card" });
+
+        card.add_actor(new St.Label({ text: "Tanggal (YYYY-MM-DD)", style_class: "fm-muted", style: "font-size: 8.5pt;" }));
+        let dateRow = new St.BoxLayout({ style_class: "fm-cal-row", y_align: Clutter.ActorAlign.CENTER });
+        this._agendaDateEntry = new St.Entry({
+            hint_text: "Contoh: 2026-11-28",
+            style_class: "fm-agenda-entry",
+            x_expand: true
+        });
+        let pickTodayBtn = this._makePillBtn("Hari ini", "", () => {
+            this._agendaDateEntry.set_text(dateKeyStr(new Date()));
+        });
+        let pickTomBtn = this._makePillBtn("Besok", "", () => {
+            let n = new Date();
+            this._agendaDateEntry.set_text(dateKeyStr(new Date(n.getFullYear(), n.getMonth(), n.getDate() + 1)));
+        });
+        dateRow.add_actor(this._agendaDateEntry);
+        dateRow.add_actor(pickTodayBtn);
+        dateRow.add_actor(pickTomBtn);
+        card.add_actor(dateRow);
+
+        card.add_actor(new St.Label({ text: "Jam (opsional)", style_class: "fm-muted", style: "font-size: 8.5pt; margin-top: 4px;" }));
+        this._agendaTimeEntry = new St.Entry({
+            hint_text: "Contoh: 09:00",
+            style_class: "fm-agenda-entry"
+        });
+        card.add_actor(this._agendaTimeEntry);
+
+        card.add_actor(new St.Label({ text: "Judul Agenda", style_class: "fm-muted", style: "font-size: 8.5pt; margin-top: 4px;" }));
+        this._agendaTitleEntry = new St.Entry({
+            hint_text: "Tulis catatan atau kegiatan...",
+            style_class: "fm-agenda-entry"
+        });
+        this._agendaTitleEntry.clutter_text.connect("activate", () => this._saveAgendaFromForm());
+        card.add_actor(this._agendaTitleEntry);
+
+        this._agendaErrLbl = new St.Label({
+            text: "",
+            style: "color: #F87171; font-size: 8.5pt;",
+            visible: false
+        });
+        card.add_actor(this._agendaErrLbl);
+
+        let btnRow = new St.BoxLayout({ style_class: "fm-cal-row", x_align: Clutter.ActorAlign.END, style: "margin-top: 6px;" });
+        let cancelBtn = this._makePillBtn("Batal", "", () => this._closeAgendaCreatePage());
+        let saveBtn = this._makePillBtn("Simpan", "fm-pill-accent", () => this._saveAgendaFromForm());
+        btnRow.add_actor(cancelBtn);
+        btnRow.add_actor(saveBtn);
+        card.add_actor(btnRow);
+
+        page.add_actor(card);
+        return page;
+    }
+
+    _openAgendaCreatePage() {
+        if (!this._agendaCreatePage || !this._pages.calendar) {
             return;
         }
-        let show = !this._agendaFormBox.visible;
-        this._agendaFormBox.visible = show;
-        if (show) {
-            let d = this._selectedDate || new Date();
-            let dow = d.getDay();
-            this._agendaTargetLbl.set_text(`Tanggal terpilih: ${FULL_DAYS[dow]}, ${d.getDate()} ${FULL_MONTHS[d.getMonth()]} ${d.getFullYear()}`);
-            this._agendaTitleEntry.set_text("");
-            this._agendaTimeEntry.set_text("");
-            this._agendaTitleEntry.grab_key_focus();
+        this._agendaDateEntry.set_text("");
+        this._agendaTimeEntry.set_text("");
+        this._agendaTitleEntry.set_text("");
+        this._agendaErrLbl.hide();
+        this._agendaCreatePage.visible = true;
+        this._pages.calendar.visible = false;
+        this._animateActorIn(this._agendaCreatePage, 1);
+        this._agendaDateEntry.grab_key_focus();
+    }
+
+    _closeAgendaCreatePage() {
+        if (!this._agendaCreatePage || !this._pages.calendar) {
+            return;
         }
+        try {
+            if (this._popupRoot) {
+                this._popupRoot.grab_key_focus();
+            }
+        } catch (e) {}
+        this._pages.calendar.visible = true;
+        this._agendaCreatePage.visible = false;
+        this._animateActorIn(this._pages.calendar, -1);
     }
 
     _saveAgendaFromForm() {
+        let dateStr = (this._agendaDateEntry.get_text() || "").trim();
         let title = (this._agendaTitleEntry.get_text() || "").trim();
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+            this._agendaErrLbl.set_text("Pilih atau isi tanggal dengan format YYYY-MM-DD.");
+            this._agendaErrLbl.show();
+            this._agendaDateEntry.grab_key_focus();
+            return;
+        }
         if (!title) {
+            this._agendaErrLbl.set_text("Judul agenda tidak boleh kosong.");
+            this._agendaErrLbl.show();
+            this._agendaTitleEntry.grab_key_focus();
             return;
         }
         let timeStr = (this._agendaTimeEntry.get_text() || "").trim();
-        let d = this._selectedDate || new Date();
-        let key = dateKeyStr(d);
         this._localAgenda.push({
             id: `${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-            date: key,
+            date: dateStr,
             time: timeStr,
             title: title
         });
         this._saveLocalAgenda();
-        this._agendaFormBox.hide();
         this._renderCalendarGrid();
         this._renderAgenda14Days();
+        this._closeAgendaCreatePage();
     }
 
     _deleteLocalAgendaItem(itemId) {
@@ -990,23 +1073,28 @@ class FlowMintClockHubApplet extends Applet.Applet {
                 }
 
                 let cellBtn = new St.Button({
-                    label: String(cellDate.getDate()),
                     style_class: cls,
                     reactive: true,
-                    can_focus: false,
-                    x_expand: true,
-                    x_align: Clutter.ActorAlign.CENTER
+                    can_focus: false
                 });
+                cellBtn.set_child(new St.Label({
+                    text: String(cellDate.getDate()),
+                    x_align: Clutter.ActorAlign.CENTER,
+                    y_align: Clutter.ActorAlign.CENTER
+                }));
                 cellBtn.connect("clicked", () => {
                     this._selectedDate = cellDate;
                     this._viewYear = cellDate.getFullYear();
                     this._viewMonth = cellDate.getMonth();
-                    if (this._agendaFormBox && this._agendaFormBox.visible) {
-                        this._agendaTargetLbl.set_text(`Tanggal terpilih: ${FULL_DAYS[dow]}, ${cellDate.getDate()} ${FULL_MONTHS[cellDate.getMonth()]} ${cellDate.getFullYear()}`);
-                    }
                     this._renderCalendarGrid();
                 });
-                row.add_actor(cellBtn);
+                let cellWrap = new St.Bin({
+                    x_expand: true,
+                    x_align: Clutter.ActorAlign.CENTER,
+                    y_align: Clutter.ActorAlign.CENTER
+                });
+                cellWrap.set_child(cellBtn);
+                row.add_actor(cellWrap);
             }
             this._calGridBox.add_actor(row);
         }
@@ -1199,6 +1287,7 @@ class FlowMintClockHubApplet extends Applet.Applet {
         notification.actor._parent_container = this._notifBin || null;
         notification.actor.add_style_class_name("notification-applet-padding");
         notification.actor.add_style_class_name("fm-notif-item-wrap");
+        notification.actor.set_style("width: 392px; max-width: 392px; min-width: 0px;");
 
         if (this._notifBin) {
             this._notifBin.insert_child_at_index(notification.actor, 0);
@@ -1230,14 +1319,8 @@ class FlowMintClockHubApplet extends Applet.Applet {
             style_class: "fm-notif-count-label",
             x_expand: true
         });
-        this._clearNotifBtn = new St.Button({
-            label: "Bersihkan semua",
-            style_class: "fm-pill-btn",
-            reactive: true,
-            can_focus: true,
-            visible: false
-        });
-        this._clearNotifBtn.connect("clicked", () => this._clearAllNotifications());
+        this._clearNotifBtn = this._makePillBtn("Bersihkan semua", "", () => this._clearAllNotifications());
+        this._clearNotifBtn.visible = false;
         hdr.add_actor(this._notifCountLabel);
         hdr.add_actor(this._clearNotifBtn);
         page.add_actor(hdr);
@@ -1247,7 +1330,8 @@ class FlowMintClockHubApplet extends Applet.Applet {
         let dndInfo = new St.BoxLayout({ vertical: true, x_expand: true });
         dndInfo.add_actor(new St.Label({ text: "Jangan ganggu", style: "font-weight: 600; font-size: 9.5pt;" }));
         dndInfo.add_actor(new St.Label({ text: "Senyapkan banner notifikasi baru", style_class: "fm-muted", style: "font-size: 8pt;" }));
-        this._dndBtn = new St.Button({ label: "Mati", style_class: "fm-dnd-pill", reactive: true, can_focus: true });
+        this._dndBtn = new St.Button({ style_class: "fm-dnd-pill", reactive: true, can_focus: true, y_align: Clutter.ActorAlign.CENTER });
+        this._dndBtn.set_child(new St.Label({ text: "Mati", x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER }));
         this._dndBtn.connect("clicked", () => this._toggleDnd());
         dndRow.add_actor(dndInfo);
         dndRow.add_actor(this._dndBtn);
@@ -1256,6 +1340,7 @@ class FlowMintClockHubApplet extends Applet.Applet {
         // Daftar Notifikasi (scroll) + Keadaan Kosong
         this._notifScroll = new St.ScrollView({ style_class: "fm-notif-scroll", x_fill: true, y_fill: true });
         this._notifScroll.set_policy(St.PolicyType.NEVER, St.PolicyType.AUTOMATIC);
+        this._notifScroll.set_clip_to_allocation(true);
         let vscroll = this._notifScroll.get_vscroll_bar();
         if (vscroll) {
             vscroll.connect("scroll-start", () => { this.menu.passEvents = true; });
@@ -1273,6 +1358,7 @@ class FlowMintClockHubApplet extends Applet.Applet {
                     n.actor.unparent();
                 }
                 n.actor._parent_container = this._notifBin;
+                n.actor.set_style("width: 392px; max-width: 392px; min-width: 0px;");
                 this._notifBin.add_actor(n.actor);
             }
         }
@@ -1312,7 +1398,12 @@ class FlowMintClockHubApplet extends Applet.Applet {
             return;
         }
         let dndOn = !this._notifSettings.get_boolean("display-notifications");
-        this._dndBtn.set_label(dndOn ? "Aktif" : "Mati");
+        let lbl = this._dndBtn.get_child();
+        if (lbl && typeof lbl.set_text === "function") {
+            lbl.set_text(dndOn ? "Aktif" : "Mati");
+        } else {
+            this._dndBtn.set_label(dndOn ? "Aktif" : "Mati");
+        }
         if (dndOn) {
             this._dndBtn.add_style_class_name("fm-dnd-pill-on");
         } else {

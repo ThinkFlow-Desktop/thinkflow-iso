@@ -19,7 +19,7 @@
     border: none;
     box-shadow: none;
     border-radius: 6px;
-    padding: 0 4px;
+    padding: 2px 4px;
     color: #F2F2F2;
     transition-duration: 120ms;
 }
@@ -119,20 +119,23 @@
     transition-duration: 0ms;
 }
 
-/* Popup Kapsul 3 Halaman (tanpa pembungkus luar, jarak rapi, semua sudut melengkung) */
+/* Popup Kapsul 3 Halaman (tanpa pembungkus luar, ukuran tetap rapi di 1366x768) */
 .fm-hub-popup {
     background-color: rgba(11, 11, 12, 0.95);
     border: 1px solid #2A2A2D;
-    border-radius: 20px;
+    border-radius: 18px;
     padding: 14px;
     margin: 6px;
     color: #F2F2F2;
-    width: 452px;
+    width: 440px;
+    max-width: 440px;
     spacing: 12px;
     box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
 }
 
 .fm-page-col {
+    width: 412px;
+    max-width: 412px;
     spacing: 10px;
 }
 
@@ -224,13 +227,14 @@
 }
 
 .fm-pill-btn {
-    background-color: #0B0B0C;
+    background-color: #161618;
     border: 1px solid #2A2A2D;
-    border-radius: 999px;
-    padding: 4px 12px;
-    height: 26px;
+    border-radius: 8px;
+    min-width: 0px;
+    min-height: 0px;
+    padding: 3px 10px;
     font-family: "JetBrains Mono", monospace;
-    font-size: 8.5pt;
+    font-size: 8pt;
     color: #F2F2F2;
     transition-duration: 140ms;
 }
@@ -271,7 +275,7 @@
     font-size: 8pt;
     color: #9A9A9E;
     padding: 3px 0px;
-    width: 38px;
+    width: 34px;
     text-align: center;
 }
 
@@ -285,10 +289,12 @@
 }
 
 .fm-cal-cell {
-    border-radius: 10px;
-    padding: 4px 0px;
-    width: 38px;
-    height: 30px;
+    border-radius: 8px;
+    min-width: 0px;
+    min-height: 0px;
+    padding: 0px;
+    width: 32px;
+    height: 26px;
     text-align: center;
     font-family: "JetBrains Mono", monospace;
     font-size: 9pt;
@@ -425,8 +431,10 @@
     padding: 24px 16px;
 }
 
-/* Halaman 3: Notifikasi */
+/* Halaman 3: Notifikasi (lebar terkunci di dalam kapsul 412px) */
 .fm-notif-header {
+    width: 412px;
+    max-width: 412px;
     spacing: 8px;
 }
 
@@ -437,6 +445,8 @@
 }
 
 .fm-notif-dnd-row {
+    width: 412px;
+    max-width: 412px;
     background-color: #161618;
     border: 1px solid #2A2A2D;
     border-radius: 14px;
@@ -448,6 +458,8 @@
     background-color: #0B0B0C;
     border: 1px solid #2A2A2D;
     border-radius: 999px;
+    min-width: 0px;
+    min-height: 0px;
     padding: 3px 10px;
     font-family: "JetBrains Mono", monospace;
     font-size: 8pt;
@@ -463,21 +475,33 @@
 }
 
 .fm-notif-scroll {
-    max-height: 310px;
+    width: 412px;
+    max-width: 412px;
+    max-height: 290px;
 }
 
 .fm-notif-bin {
+    width: 412px;
+    max-width: 412px;
     spacing: 8px;
 }
 
-.fm-notif-item-wrap {
+.fm-notif-item-wrap,
+.fm-notif-bin #notification,
+.fm-notif-bin .notification {
+    width: 392px;
+    max-width: 392px;
+    min-width: 0px;
+    margin: 0px;
     background-color: #161618;
     border: 1px solid #2A2A2D;
-    border-radius: 14px;
+    border-radius: 12px;
     padding: 8px 10px;
 }
 
 .fm-notif-empty {
+    width: 412px;
+    max-width: 412px;
     background-color: #161618;
     border: 1px solid #2A2A2D;
     border-radius: 16px;
