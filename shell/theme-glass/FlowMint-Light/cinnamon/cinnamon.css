@@ -8,13 +8,24 @@ stage {
     color: #16161a;
 }
 
-/* Top bar — frosted light glass */
+/* Top bar — simetris 3 zona, padding luar 16px, spasi kelipatan 8px */
 .panel-top {
     background-color: rgba(244, 244, 248, 0.66);
     border-bottom: 1px solid rgba(20, 20, 28, 0.12);
     box-shadow: 0 2px 10px rgba(0, 0, 0, 0.10);
     color: #16161a;
-    padding: 0 6px;
+    padding: 0 16px;
+}
+
+.panel-top .panelLeft,
+.panel-top .panelCenter,
+.panel-top .panelRight {
+    spacing: 8px;
+}
+
+.panel-top .applet-box {
+    padding: 0 4px;
+    color: #16161a;
 }
 
 /* Bottom dock — centered floating capsule with 12px bottom margin */
@@ -120,18 +131,36 @@ stage {
     spacing: 6px;
 }
 
+/* Workspace Switcher pojok kanan: tanpa kotak luar, titik kapsul jarak 6px, hover lingkaran lembut */
+.workspace-switcher,
+.workspace-switcher:hover {
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    spacing: 6px;
+    padding: 0;
+}
+
 .workspace-button {
     background-color: transparent;
     background-image: url("workspace-dot-inactive.svg");
     background-position: 0px 0px;
     background-repeat: no-repeat;
     border: none;
-    border-radius: 4px;
+    border-radius: 999px;
     color: transparent;
     font-size: 0;
     margin: 0 3px;
     padding: 0;
-    width: 8px;
+    width: 16px;
+    height: 16px;
+    transition-duration: 150ms;
+}
+
+.workspace-button:hover {
+    background-color: rgba(20, 20, 28, 0.12);
+    border-radius: 999px;
 }
 
 .workspace-button StLabel {
@@ -140,6 +169,11 @@ stage {
 
 .workspace-button:outlined {
     background-image: url("workspace-dot-active.svg");
+}
+
+.workspace-button:outlined:hover {
+    background-color: rgba(229, 57, 53, 0.22);
+    border-radius: 999px;
 }
 
 .flowmint-notification-badge {
