@@ -169,6 +169,7 @@ class FlowMintClockHubApplet extends Applet.Applet {
         // Catatan: FlowMint Clock Hub selalu tampil di panel atas termasuk saat Mode Super Hemat.
         // Mode Hemat hanya menonaktifkan blur dan animasi popup (kelas fm-hub-popup-eco).
         this.actor.add_style_class_name("fm-clock-hub");
+        this.actor.set_style("background-color: transparent; background-image: none; border: none; box-shadow: none;");
 
         this.menuManager = new PopupMenu.PopupMenuManager(this);
         this.menu = new Applet.AppletPopupMenu(this, orientation);
@@ -197,30 +198,40 @@ class FlowMintClockHubApplet extends Applet.Applet {
     }
 
     _buildPanelUI() {
-        // 1. Tombol Daya [⏻]
-        this._powerBtn = new St.Button({
+        const transparentStyle = "background-color: transparent; background-image: none; border: none; box-shadow: none;";
+
+        // 1. Tombol Daya [⏻] (tanpa latar belakang, menyatu dengan panel)
+        this._powerBtn = new St.BoxLayout({
             style_class: "fm-power-btn",
+            style: transparentStyle,
             reactive: true,
-            can_focus: true
+            track_hover: true,
+            y_align: Clutter.ActorAlign.CENTER
         });
-        this._powerBtn.set_child(new St.Icon({
+        this._powerBtn.add_actor(new St.Icon({
             icon_name: "system-shutdown-symbolic",
             icon_type: St.IconType.SYMBOLIC,
             icon_size: 14
         }));
-        this._powerBtn.connect("clicked", () => {
+        this._powerBtn.connect("button-release-event", (_a, event) => {
+            if (event.get_button() !== 1) {
+                return Clutter.EVENT_PROPAGATE;
+            }
             if (this.menu.isOpen) {
                 this.menu.close();
             }
             this._powerMenu.toggle();
+            return Clutter.EVENT_STOP;
         });
         this.actor.add_actor(this._powerBtn);
 
         // 2. Jam & Tanggal Bertumpuk
-        this._clockBtn = new St.Button({
+        this._clockBtn = new St.BoxLayout({
             style_class: "fm-clock-btn",
+            style: transparentStyle,
             reactive: true,
-            can_focus: true
+            track_hover: true,
+            y_align: Clutter.ActorAlign.CENTER
         });
         let clockBox = new St.BoxLayout({
             vertical: true,
@@ -239,18 +250,24 @@ class FlowMintClockHubApplet extends Applet.Applet {
         });
         clockBox.add_actor(this._timeLabel);
         clockBox.add_actor(this._dateLabel);
-        this._clockBtn.set_child(clockBox);
-        this._clockBtn.connect("clicked", () => {
+        this._clockBtn.add_actor(clockBox);
+        this._clockBtn.connect("button-release-event", (_a, event) => {
+            if (event.get_button() !== 1) {
+                return Clutter.EVENT_PROPAGATE;
+            }
             this._openHubPopup("calendar");
+            return Clutter.EVENT_STOP;
         });
         this.actor.add_actor(this._clockBtn);
 
         // 3. Badge Notifikasi [🔔 badge] (hanya tampil bila ada notifikasi)
-        this._notifBtn = new St.Button({
+        this._notifBtn = new St.BoxLayout({
             style_class: "fm-notif-btn",
+            style: transparentStyle,
             reactive: true,
-            can_focus: true,
-            visible: false
+            track_hover: true,
+            visible: false,
+            y_align: Clutter.ActorAlign.CENTER
         });
         let notifBox = new St.BoxLayout({ y_align: Clutter.ActorAlign.CENTER });
         notifBox.add_actor(new St.Icon({
@@ -264,9 +281,13 @@ class FlowMintClockHubApplet extends Applet.Applet {
             y_align: Clutter.ActorAlign.CENTER
         });
         notifBox.add_actor(this._notifBadge);
-        this._notifBtn.set_child(notifBox);
-        this._notifBtn.connect("clicked", () => {
+        this._notifBtn.add_actor(notifBox);
+        this._notifBtn.connect("button-release-event", (_a, event) => {
+            if (event.get_button() !== 1) {
+                return Clutter.EVENT_PROPAGATE;
+            }
             this._openHubPopup("notifications");
+            return Clutter.EVENT_STOP;
         });
         this.actor.add_actor(this._notifBtn);
 
@@ -342,13 +363,14 @@ class FlowMintClockHubApplet extends Applet.Applet {
         let dowIdx = now.get_day_of_week() % 7; // GLib: 1=Sen..7=Min -> 0=Min..6=Sab
         let dayNum = now.get_day_of_month();
         let monIdx = now.get_month() - 1;
-        this._dateLabel.set_text(`${SHORT_DAYS[dowIdx]}, ${dayNum} ${SHORT_MONTHS[monIdx]}`);
+        let fullDateStr = `${FULL_DAYS[dowIdx]}, ${dayNum} ${FULL_MONTHS[monIdx]} ${now.get_year()}`;
+        this._dateLabel.set_text(fullDateStr);
 
-        if (this._heroTimeLabel) {
+        if (this._popupBuilt && this._heroTimeLabel) {
             this._heroTimeLabel.set_text(timeStr);
         }
-        if (this._heroDateLabel) {
-            this._heroDateLabel.set_text(`${FULL_DAYS[dowIdx]}, ${dayNum} ${FULL_MONTHS[monIdx]} ${now.get_year()}`);
+        if (this._popupBuilt && this._heroDateLabel) {
+            this._heroDateLabel.set_text(fullDateStr);
         }
     }
 
@@ -461,7 +483,6 @@ class FlowMintClockHubApplet extends Applet.Applet {
     }
 
     _buildPopupLazy() {
-        this._popupBuilt = true;
         this._popupRoot = new St.BoxLayout({
             vertical: true,
             style_class: "fm-hub-popup"
@@ -515,6 +536,7 @@ class FlowMintClockHubApplet extends Applet.Applet {
         this._popupRoot.add_actor(this._pageHost);
         this.menu.addActor(this._popupRoot);
         this.menu.actor.connect("key-press-event", (actor, ev) => this._onMenuKeyPress(actor, ev));
+        this._popupBuilt = true;
 
         this._applyEcoPopupStyle();
         this._updateClockText();
@@ -739,12 +761,12 @@ class FlowMintClockHubApplet extends Applet.Applet {
             ? ["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"]
             : ["Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab"];
 
-        let hdrRow = new St.BoxLayout({ homogeneous: true });
+        let hdrRow = new St.BoxLayout();
         if (showWk) {
             hdrRow.add_actor(new St.Label({ text: "Mg", style_class: "fm-cal-weeknum", x_align: Clutter.ActorAlign.CENTER }));
         }
         for (let d of dows) {
-            hdrRow.add_actor(new St.Label({ text: d, style_class: "fm-cal-dow", x_align: Clutter.ActorAlign.CENTER }));
+            hdrRow.add_actor(new St.Label({ text: d, style_class: "fm-cal-dow", x_expand: true, x_align: Clutter.ActorAlign.CENTER }));
         }
         this._calGridBox.add_actor(hdrRow);
 
@@ -758,7 +780,7 @@ class FlowMintClockHubApplet extends Applet.Applet {
         let tD = today.getDate();
 
         for (let week = 0; week < 6; week++) {
-            let row = new St.BoxLayout({ homogeneous: true });
+            let row = new St.BoxLayout();
             let rowFirstDate = new Date(gridStart.getFullYear(), gridStart.getMonth(), gridStart.getDate() + week * 7);
             if (showWk) {
                 row.add_actor(new St.Label({
@@ -792,6 +814,7 @@ class FlowMintClockHubApplet extends Applet.Applet {
                     style_class: cls,
                     reactive: true,
                     can_focus: false,
+                    x_expand: true,
                     x_align: Clutter.ActorAlign.CENTER
                 });
                 cellBtn.connect("clicked", () => {

@@ -4,9 +4,10 @@
 /* Panel atas: tanpa latar belakang kaca, menyatu penuh dengan panel (maks 30 px) */
 .fm-clock-hub {
     background-color: transparent;
+    background-image: none;
     border: none;
     box-shadow: none;
-    spacing: 6px;
+    spacing: 8px;
     padding: 0 4px;
 }
 
@@ -14,6 +15,7 @@
 .fm-clock-btn,
 .fm-notif-btn {
     background-color: transparent;
+    background-image: none;
     border: none;
     box-shadow: none;
     border-radius: 6px;
@@ -22,14 +24,21 @@
     transition-duration: 120ms;
 }
 
-.fm-power-btn:hover {
+.fm-power-btn:hover,
+.fm-power-btn:active {
     background-color: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
     color: #E2231A;
 }
 
 .fm-clock-btn:hover .fm-clock-time,
 .fm-notif-btn:hover {
     background-color: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
     color: #FFFFFF;
 }
 
@@ -224,6 +233,8 @@
     font-size: 8pt;
     color: #9A9A9E;
     padding: 3px 0;
+    min-width: 44px;
+    text-align: center;
 }
 
 .fm-cal-weeknum {
@@ -231,11 +242,15 @@
     font-size: 7.5pt;
     color: #6B6B72;
     padding: 4px 4px;
+    min-width: 24px;
+    text-align: center;
 }
 
 .fm-cal-cell {
     border-radius: 10px;
     padding: 5px 2px;
+    min-width: 44px;
+    text-align: center;
     font-family: "JetBrains Mono", monospace;
     font-size: 9pt;
     color: #F2F2F2;
