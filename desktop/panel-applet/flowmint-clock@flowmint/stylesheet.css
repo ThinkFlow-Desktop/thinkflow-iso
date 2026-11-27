@@ -11,8 +11,8 @@
     background-image: none;
     border: none;
     box-shadow: none;
-    spacing: 14px;
-    padding: 0 4px;
+    spacing: 6px;
+    padding: 0 2px;
 }
 
 .fm-power-btn,
@@ -23,13 +23,10 @@
     border: none;
     box-shadow: none;
     border-radius: 6px;
-    padding: 2px 4px;
+    padding: 0 2px;
+    margin: 0;
     color: #F2F2F2;
     transition-duration: 120ms;
-}
-
-.fm-power-btn {
-    margin-right: 6px;
 }
 
 .fm-power-btn:hover,

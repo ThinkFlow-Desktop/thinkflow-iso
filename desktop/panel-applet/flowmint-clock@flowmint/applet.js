@@ -267,13 +267,12 @@ class FlowMintClockHubApplet extends Applet.Applet {
     _buildPanelUI() {
         const transparentStyle = "background-color: transparent; background-image: none; border: none; box-shadow: none;";
 
-        // 1. Tombol Daya disatukan ke kontrol kanan (tidak berdiri di sebelah jam tengah)
+        // 1. Tombol Daya [⏻] di sebelah jam tengah (tanpa latar belakang, menyatu dengan panel)
         this._powerBtn = new St.BoxLayout({
             style_class: "fm-power-btn",
             style: transparentStyle,
             reactive: true,
             track_hover: true,
-            visible: false,
             y_align: Clutter.ActorAlign.CENTER
         });
         this._powerBtn.add_actor(new St.Icon({
@@ -610,7 +609,7 @@ class FlowMintClockHubApplet extends Applet.Applet {
     _applyFontSizes() {
         let timePt = Math.max(10, Number(this.clockFontSize) || 10.5);
         let datePt = Number(this.dateFontSize) || 6.5;
-        this._timeLabel.set_style(`font-size: ${timePt}pt; line-height: 1.0;`);
+        this._timeLabel.set_style(`font-size: ${timePt}pt; padding: 0px; margin: 0px;`);
         this._dateLabel.set_style(`font-size: ${datePt}pt; line-height: 1.0;`);
     }
 
