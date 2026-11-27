@@ -56,6 +56,53 @@ class TestPhase5(unittest.TestCase):
         self.assertEqual(asset["kind"], "deb")
         self.assertEqual(asset["tag"], "v1.2.0")
 
+        # Official badge, user count, AppStream parser, progress parser, update cmd, & local icon
+        import tempfile
+
+        self.assertEqual(st.is_item_official({"source": "flatpak", "package": "com.obsproject.Studio"}, {"verified": True, "verified_label": "Terverifikasi resmi (obsproject.com)"})[0], True)
+        self.assertEqual(st.is_item_official({"source": "apt", "official": True, "developer": "Mozilla"}), (True, "Resmi dari Mozilla"))
+        self.assertEqual(st.is_item_official({"source": "github", "package": "obsproject/obs-studio", "owner_type": "Organization"})[0], True)
+        self.assertEqual(st.is_item_official({"source": "wine", "official": False}), (False, ""))
+
+        self.assertEqual(st.format_user_count(14_200_000), "14,2 jt")
+        self.assertEqual(st.format_user_count(14_000_000), "14 jt")
+        self.assertEqual(st.format_user_count(12_500), "12,5 rb")
+        self.assertEqual(st.format_user_count(420), "420")
+        self.assertEqual(st.format_user_count(None), "—")
+
+        parsed_as = st.parse_flathub_appstream_json({
+            "summary": "Live stream",
+            "description": "<p>Halo <b>OBS</b></p><ul><li>Fitur 1</li></ul>",
+            "developer_name": "OBS Project",
+            "project_license": "GPL-2.0-or-later",
+            "urls": {"homepage": "https://obsproject.com"},
+            "releases": [{"version": "33.0.3"}],
+            "metadata": {"flathub::verification::verified": "true", "flathub::verification::website": "obsproject.com"},
+            "screenshots": [{"caption": "Utama", "sizes": [{"width": "624", "src": "https://ex/t.png"}, {"width": "1000", "src": "https://ex/f.png"}]}],
+        })
+        self.assertTrue(parsed_as["verified"])
+        self.assertEqual(parsed_as["version"], "33.0.3")
+        self.assertIn("• Fitur 1", parsed_as["about"])
+        self.assertEqual(parsed_as["screenshots"][0]["thumb"], "https://ex/t.png")
+
+        stats = st.parse_flathub_stats_json({"installs_total": 1234567, "installs_last_month": 50000})
+        self.assertEqual(stats["installs_total"], 1234567)
+
+        self.assertEqual(st.parse_progress_percent("Downloading 42%", "flatpak", 10), (42, "Mengunduh paket..."))
+        self.assertEqual(st.parse_progress_percent("Unpacking obs (1.0) ...", "apt", 20), (65, "Mengekstrak paket..."))
+        self.assertEqual(st.parse_progress_percent("Setting up obs ...", "apt", 65), (85, "Mengonfigurasi paket..."))
+        self.assertEqual(st.parse_progress_percent("12%", "flatpak", 50)[0], 50)
+
+        self.assertEqual(st.build_update_command({"source": "apt", "package": "firefox"}), ["pkexec", "apt-get", "install", "--only-upgrade", "-y", "firefox"])
+        self.assertEqual(st.build_update_command({"source": "flatpak", "package": "com.obsproject.Studio"}), ["flatpak", "update", "-y", "com.obsproject.Studio"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            troot = pathlib.Path(tmp)
+            ico_file = troot / "com.obsproject.Studio.png"
+            ico_file.write_bytes(b"PNG")
+            found = st.resolve_local_official_icon({"source": "apt", "flathub_id": "com.obsproject.Studio"}, icon_dirs=(troot,), cache_dir=troot)
+            self.assertEqual(found, ico_file)
+
     def test_drivers_lspci_parser(self):
         dr = load_module("flowmint_drivers", REPO_ROOT / "apps/drivers/flowmint_drivers.py")
         sample = (

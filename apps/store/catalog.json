@@ -7,6 +7,9 @@
     "package": "firefox",
     "binary": "firefox",
     "icon": "firefox",
+    "flathub_id": "org.mozilla.firefox",
+    "developer": "Mozilla",
+    "official": true,
     "description": "Peramban web cepat, privat, dan sumber terbuka."
   },
   {
@@ -17,6 +20,9 @@
     "package": "org.chromium.Chromium",
     "binary": "",
     "icon": "chromium",
+    "flathub_id": "org.chromium.Chromium",
+    "developer": "The Chromium Authors",
+    "official": true,
     "description": "Peramban web sumber terbuka berbasis Blink."
   },
   {
@@ -27,6 +33,9 @@
     "package": "libreoffice",
     "binary": "libreoffice",
     "icon": "libreoffice-startcenter",
+    "flathub_id": "org.libreoffice.LibreOffice",
+    "developer": "The Document Foundation",
+    "official": true,
     "description": "Paket perkantoran lengkap (dokumen, spreadsheet, presentasi)."
   },
   {
@@ -37,6 +46,9 @@
     "package": "md.obsidian.Obsidian",
     "binary": "",
     "icon": "accessories-text-editor",
+    "flathub_id": "md.obsidian.Obsidian",
+    "developer": "Obsidian",
+    "official": true,
     "description": "Catatan Markdown berbasis vault lokal."
   },
   {
@@ -47,6 +59,9 @@
     "package": "vlc",
     "binary": "vlc",
     "icon": "vlc",
+    "flathub_id": "org.videolan.VLC",
+    "developer": "VideoLAN",
+    "official": true,
     "description": "Pemutar video dan audio lintas format."
   },
   {
@@ -57,6 +72,9 @@
     "package": "gimp",
     "binary": "gimp",
     "icon": "gimp",
+    "flathub_id": "org.gimp.GIMP",
+    "developer": "GIMP Team",
+    "official": true,
     "description": "Editor gambar raster sumber terbuka."
   },
   {
@@ -67,6 +85,9 @@
     "package": "com.obsproject.Studio",
     "binary": "",
     "icon": "camera-video",
+    "flathub_id": "com.obsproject.Studio",
+    "developer": "OBS Project",
+    "official": true,
     "description": "Perekam layar dan streaming video."
   },
   {
@@ -77,6 +98,9 @@
     "package": "git",
     "binary": "git",
     "icon": "utilities-terminal",
+    "flathub_id": "",
+    "developer": "Git Project",
+    "official": true,
     "description": "Sistem kontrol versi terdistribusi."
   },
   {
@@ -87,6 +111,9 @@
     "package": "com.visualstudio.code",
     "binary": "code",
     "icon": "accessories-text-editor",
+    "flathub_id": "com.visualstudio.code",
+    "developer": "Microsoft",
+    "official": true,
     "description": "Editor kode ringan dengan ekosistem ekstensi luas."
   },
   {
@@ -97,6 +124,9 @@
     "package": "",
     "binary": "",
     "icon": "application-x-ms-dos-executable",
+    "flathub_id": "",
+    "developer": "FlowMint",
+    "official": false,
     "description": "Pilih installer .exe atau .msi untuk dijalankan dalam prefix Wine terpisah."
   },
   {
@@ -107,6 +137,9 @@
     "package": "",
     "binary": "",
     "icon": "application-vnd.android.package-archive",
+    "flathub_id": "",
+    "developer": "FlowMint",
+    "official": false,
     "description": "Pilih file .apk lokal untuk dipasang ke Waydroid."
   }
 ]
