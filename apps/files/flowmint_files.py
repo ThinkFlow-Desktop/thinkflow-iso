@@ -214,6 +214,31 @@ progressbar.fm-drive-bar progress {
     border-radius: 3px;
     background-color: #E2231A;
 }
+iconview, iconview.view, treeview, treeview.view, listbox, listbox row {
+    outline: none;
+    outline-width: 0;
+    outline-style: none;
+    outline-color: transparent;
+}
+iconview:focus, iconview.view:focus,
+treeview:focus, treeview.view:focus,
+listbox:focus, listbox row:focus,
+iconview:selected, iconview:selected:focus,
+iconview.view:selected, iconview.view:selected:focus,
+treeview:selected, treeview:selected:focus,
+treeview.view:selected, treeview.view:selected:focus,
+listbox row:selected, listbox row:selected:focus {
+    outline: none;
+    outline-width: 0;
+    outline-style: none;
+    outline-color: transparent;
+}
+iconview:selected, iconview:selected:focus,
+iconview.view:selected, iconview.view:selected:focus {
+    border-radius: 8px;
+    background-color: rgba(226, 35, 26, 0.86);
+    color: #FFFFFF;
+}
 """
 
 
@@ -795,6 +820,80 @@ def _pixbuf_for_entry(entry: dict[str, Any], size: int) -> GdkPixbuf.Pixbuf | No
         return None
 
 
+def brighten_pixbuf(pb: GdkPixbuf.Pixbuf | None, delta: int = 34) -> GdkPixbuf.Pixbuf | None:
+    """Return a slightly brighter copy of pixbuf (preserving alpha) for hover prelight."""
+    if pb is None or pb.get_bits_per_sample() != 8:
+        return pb
+    n_ch = pb.get_n_channels()
+    if n_ch < 3:
+        return pb
+    w = pb.get_width()
+    h = pb.get_height()
+    stride = pb.get_rowstride()
+    has_alpha = pb.get_has_alpha()
+    rgb_ch = 3 if has_alpha else n_ch
+    buf = bytearray(pb.get_pixels())
+    for y in range(h):
+        row_off = y * stride
+        for x in range(w):
+            px_off = row_off + x * n_ch
+            for c in range(rgb_ch):
+                val = buf[px_off + c] + delta
+                buf[px_off + c] = 255 if val > 255 else val
+    return GdkPixbuf.Pixbuf.new_from_bytes(
+        GLib.Bytes.new(bytes(buf)),
+        pb.get_colorspace(),
+        has_alpha,
+        8,
+        w,
+        h,
+        stride,
+    )
+
+
+def compute_grid_target_index(
+    cur_idx: int,
+    total: int,
+    cols: int,
+    key_name: str,
+    page_rows: int = 4,
+) -> int | None:
+    """Compute next 1D linear index in a grid for arrow/Home/End/Page keys."""
+    if total <= 0:
+        return None
+    cur = max(0, min(cur_idx, total - 1))
+    cols = max(1, cols)
+    if key_name == "Left":
+        return max(0, cur - 1)
+    if key_name == "Right":
+        return min(total - 1, cur + 1)
+    if key_name == "Up":
+        return cur - cols if cur >= cols else cur
+    if key_name == "Down":
+        if cur + cols < total:
+            return cur + cols
+        last_row = (total - 1) // cols
+        return total - 1 if (cur // cols) < last_row else cur
+    if key_name == "Home":
+        return 0
+    if key_name == "End":
+        return total - 1
+    if key_name == "Page_Up":
+        return max(0, cur - cols * max(1, page_rows))
+    if key_name == "Page_Down":
+        return min(total - 1, cur + cols * max(1, page_rows))
+    return None
+
+
+def compute_linear_range(anchor: int, target: int, total: int) -> tuple[int, int]:
+    """Return inclusive [lo, hi] index range clamped to [0, total - 1]."""
+    if total <= 0:
+        return (0, -1)
+    a = max(0, min(anchor, total - 1))
+    t = max(0, min(target, total - 1))
+    return (min(a, t), max(a, t))
+
+
 class FilePane(Gtk.Box):
     """Single independent navigation pane (Home, Grid, Details/List, or Miller Columns)."""
 
@@ -817,6 +916,11 @@ class FilePane(Gtk.Box):
         self._load_gen: int = 0
         self._pending_select_uri: str | None = None
         self._last_opened_in: dict[str, str] = {}
+        self._selection_anchor_idx: int | None = None
+        self._normal_pixbufs: list[GdkPixbuf.Pixbuf | None] = []
+        self._hover_pixbufs: list[GdkPixbuf.Pixbuf | None] = []
+        self._hovered_idx: int = -1
+        self._loading_timer_id: int = 0
         self.connect("destroy", self._on_destroy)
 
         tb = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
@@ -842,6 +946,7 @@ class FilePane(Gtk.Box):
         self.addr_entry = Gtk.Entry()
         self.addr_entry.connect("activate", self._on_addr_activate)
         self.addr_entry.connect("focus-out-event", lambda *_: self.set_path_edit_mode(False))
+        self.addr_entry.connect("key-press-event", self._on_entry_escape)
         self.addr_stack.add_named(self.addr_entry, "entry")
         tb.pack_start(self.addr_stack, True, True, 0)
 
@@ -851,11 +956,13 @@ class FilePane(Gtk.Box):
         self.search_entry.set_placeholder_text("Cari (+subfolder)...")
         self.search_entry.set_width_chars(15)
         self.search_entry.connect("search-changed", self._on_search_changed)
+        self.search_entry.connect("key-press-event", self._on_entry_escape)
         tb.pack_start(self.search_entry, False, False, 0)
 
         self.btn_sub_search = Gtk.ToggleButton(label="Sub")
         self.btn_sub_search.set_active(True)
         self.btn_sub_search.set_relief(Gtk.ReliefStyle.NONE)
+        self.btn_sub_search.set_can_focus(False)
         self.btn_sub_search.set_tooltip_text("Sertakan subfolder saat mencari")
         self.btn_sub_search.connect("toggled", lambda *_: self.search_query and self.refresh())
         tb.pack_start(self.btn_sub_search, False, False, 0)
@@ -892,6 +999,12 @@ class FilePane(Gtk.Box):
         self.grid_view.connect("selection-changed", self._on_selection_changed)
         self.grid_view.connect("button-press-event", self._on_view_button_press)
         self.grid_view.connect("key-press-event", self._on_grid_key_press)
+        self.grid_view.add_events(
+            Gdk.EventMask.POINTER_MOTION_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK | Gdk.EventMask.SCROLL_MASK
+        )
+        self.grid_view.connect("motion-notify-event", self._on_grid_motion)
+        self.grid_view.connect("leave-notify-event", self._on_grid_leave)
+        self.grid_view.connect("scroll-event", self._on_view_scroll)
         grid_scroll = Gtk.ScrolledWindow()
         grid_scroll.add(self.grid_view)
         self.content_stack.add_named(grid_scroll, "grid")
@@ -902,6 +1015,12 @@ class FilePane(Gtk.Box):
         self.list_view.connect("row-activated", self._on_list_activated)
         self.list_view.get_selection().connect("changed", self._on_selection_changed)
         self.list_view.connect("button-press-event", self._on_view_button_press)
+        self.list_view.add_events(
+            Gdk.EventMask.POINTER_MOTION_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK | Gdk.EventMask.SCROLL_MASK
+        )
+        self.list_view.connect("motion-notify-event", self._on_list_motion)
+        self.list_view.connect("leave-notify-event", self._on_list_leave)
+        self.list_view.connect("scroll-event", self._on_view_scroll)
 
         dnd_targets = [Gtk.TargetEntry.new("text/uri-list", 0, 0)]
         for vw in (self.grid_view, self.list_view):
@@ -963,8 +1082,27 @@ class FilePane(Gtk.Box):
         b = Gtk.Button.new_from_icon_name(icon_name, Gtk.IconSize.MENU)
         b.set_tooltip_text(tip)
         b.set_relief(Gtk.ReliefStyle.NONE)
+        b.set_can_focus(False)
         b.connect("clicked", cb)
         return b
+
+    def focus_active_view(self) -> None:
+        if self.location == HOME_URI:
+            return
+        if self.view_mode == "grid":
+            self.grid_view.grab_focus()
+        elif self.view_mode == "details":
+            self.list_view.grab_focus()
+        elif getattr(self, "_active_miller_lb", None) is not None:
+            self._active_miller_lb.grab_focus()
+
+    def _on_entry_escape(self, _w: Gtk.Widget, event: Gdk.EventKey) -> bool:
+        if event.keyval == Gdk.KEY_Escape:
+            if self.path_edit_mode:
+                self.set_path_edit_mode(False)
+            self.focus_active_view()
+            return True
+        return False
 
     def title_label(self) -> str:
         if self.location == HOME_URI:
@@ -1135,9 +1273,19 @@ class FilePane(Gtk.Box):
         s_asc = self.sort_asc
         rec = self.btn_sub_search.get_active()
 
-        self.loading_lbl.set_text(f"Memuat {self.title_label()}...")
-        self.loading_spinner.start()
-        self.content_stack.set_visible_child_name("loading")
+        if self._loading_timer_id:
+            GLib.source_remove(self._loading_timer_id)
+            self._loading_timer_id = 0
+
+        def show_loading_ui() -> bool:
+            self._loading_timer_id = 0
+            if gen == self._load_gen:
+                self.loading_lbl.set_text(f"Memuat {self.title_label()}...")
+                self.loading_spinner.start()
+                self.content_stack.set_visible_child_name("loading")
+            return False
+
+        self._loading_timer_id = GLib.timeout_add(120, show_loading_ui)
 
         def worker() -> None:
             err_msg = ""
@@ -1157,6 +1305,9 @@ class FilePane(Gtk.Box):
             def done_ui() -> bool:
                 if gen != self._load_gen:
                     return False
+                if self._loading_timer_id:
+                    GLib.source_remove(self._loading_timer_id)
+                    self._loading_timer_id = 0
                 self.loading_spinner.stop()
                 if err_msg:
                     self.entries = []
@@ -1180,7 +1331,8 @@ class FilePane(Gtk.Box):
         else:
             self._populate_columns()
             self.content_stack.set_visible_child_name("columns")
-        self.app.update_status(self, [])
+        self.app.update_status(self, self.selected_entries())
+        self.focus_active_view()
 
     def _rebuild_breadcrumbs(self) -> None:
         for child in self.crumb_box.get_children():
@@ -1188,6 +1340,7 @@ class FilePane(Gtk.Box):
 
         def add_crumb(label: str, target_uri: str) -> None:
             b = Gtk.Button(label=label)
+            b.set_can_focus(False)
             b.get_style_context().add_class("fm-crumb-btn")
             b.connect("clicked", lambda *_: self.navigate(target_uri))
             self.crumb_box.pack_start(b, False, False, 0)
@@ -1312,8 +1465,14 @@ class FilePane(Gtk.Box):
         sz = ZOOM_LEVELS_GRID[self.app.zoom_idx]
         self.grid_view.set_item_width(max(80, sz + 52))
         self.grid_store.clear()
+        self._normal_pixbufs = []
+        self._hover_pixbufs = []
+        self._hovered_idx = -1
+        self._selection_anchor_idx = None
         for entry in self.entries:
             pix = _pixbuf_for_entry(entry, sz)
+            self._normal_pixbufs.append(pix)
+            self._hover_pixbufs.append(None)
             lock = "🔒 " if (not entry.get("can_read", True) or not entry.get("can_write", True)) else ""
             label = f"{lock}● {entry['name']}" if entry["tag"] else f"{lock}{entry['name']}"
             self.grid_store.append([pix, label, entry])
@@ -1323,8 +1482,14 @@ class FilePane(Gtk.Box):
     def _populate_details(self) -> None:
         sz = ZOOM_LEVELS_LIST[self.app.zoom_idx]
         self.list_store.clear()
+        self._normal_pixbufs = []
+        self._hover_pixbufs = []
+        self._hovered_idx = -1
+        self._selection_anchor_idx = None
         for entry in self.entries:
             pix = _pixbuf_for_entry(entry, sz)
+            self._normal_pixbufs.append(pix)
+            self._hover_pixbufs.append(None)
             lock = "🔒 " if (not entry.get("can_read", True) or not entry.get("can_write", True)) else ""
             label = f"{lock}[{entry['tag']}] {entry['name']}" if entry["tag"] else f"{lock}{entry['name']}"
             self.list_store.append([pix, label, entry["mod_str"], entry["mime"], entry["size_str"], entry])
@@ -1335,29 +1500,58 @@ class FilePane(Gtk.Box):
         target = self._pending_select_uri or self._last_opened_in.get(self.location)
         self._pending_select_uri = None
         if not target:
+            if self.entries:
+                tp0 = Gtk.TreePath.new_from_indices([0])
+                if self.view_mode == "grid":
+                    self.grid_view.set_cursor(tp0, None, False)
+                elif self.view_mode == "details":
+                    self.list_view.set_cursor(tp0, None, False)
             return
         norm_target = target.rstrip("/")
         for idx, ent in enumerate(self.entries):
             if ent["uri"].rstrip("/") == norm_target:
                 tp = Gtk.TreePath.new_from_indices([idx])
+                self._selection_anchor_idx = idx
                 if self.view_mode == "grid":
                     self.grid_view.unselect_all()
-                    self.grid_view.select_path(tp)
                     self.grid_view.set_cursor(tp, None, False)
+                    self.grid_view.select_path(tp)
                     self.grid_view.scroll_to_path(tp, True, 0.5, 0.5)
                 elif self.view_mode == "details":
                     sel = self.list_view.get_selection()
                     sel.unselect_all()
-                    sel.select_path(tp)
                     self.list_view.set_cursor(tp, None, False)
+                    sel.select_path(tp)
                     self.list_view.scroll_to_path(tp, None, True, 0.5, 0.5)
                 break
 
+    def _grid_column_count(self, total: int) -> int:
+        if total <= 1:
+            return 1
+        cols = 1
+        while cols < total:
+            tp = Gtk.TreePath.new_from_indices([cols])
+            if self.grid_view.get_item_row(tp) > 0:
+                break
+            cols += 1
+        return max(1, cols)
+
     def _on_grid_key_press(self, _w: Gtk.Widget, event: Gdk.EventKey) -> bool:
-        if event.state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.MOD1_MASK | Gdk.ModifierType.SHIFT_MASK):
+        if event.state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.MOD1_MASK):
             return False
-        kv = event.keyval
-        if kv not in (Gdk.KEY_Left, Gdk.KEY_Right):
+        shift = bool(event.state & Gdk.ModifierType.SHIFT_MASK)
+        key_map = {
+            Gdk.KEY_Left: "Left",
+            Gdk.KEY_Right: "Right",
+            Gdk.KEY_Up: "Up",
+            Gdk.KEY_Down: "Down",
+            Gdk.KEY_Home: "Home",
+            Gdk.KEY_End: "End",
+            Gdk.KEY_Page_Up: "Page_Up",
+            Gdk.KEY_Page_Down: "Page_Down",
+        }
+        key_name = key_map.get(event.keyval)
+        if not key_name:
             return False
         total = len(self.grid_store)
         if total == 0:
@@ -1366,24 +1560,70 @@ class FilePane(Gtk.Box):
         if not ok or cur_path is None:
             sel = self.grid_view.get_selected_items()
             cur_path = sel[0] if sel else None
-        if cur_path is None:
+        cur_idx = cur_path.get_indices()[0] if cur_path is not None else 0
+        cols = self._grid_column_count(total)
+        target_idx = compute_grid_target_index(cur_idx, total, cols, key_name)
+        if target_idx is None:
             return False
-        idx = cur_path.get_indices()[0]
-        cur_row = self.grid_view.get_item_row(cur_path)
-        cur_col = self.grid_view.get_item_column(cur_path)
-        target_idx: int | None = None
-        if kv == Gdk.KEY_Left and cur_col == 0 and idx > 0:
-            target_idx = idx - 1
-        elif kv == Gdk.KEY_Right and idx + 1 < total:
-            next_tp = Gtk.TreePath.new_from_indices([idx + 1])
-            if self.grid_view.get_item_row(next_tp) > cur_row:
-                target_idx = idx + 1
-        if target_idx is not None:
-            tp = Gtk.TreePath.new_from_indices([target_idx])
+        target_tp = Gtk.TreePath.new_from_indices([target_idx])
+        if shift:
+            if self._selection_anchor_idx is None:
+                self._selection_anchor_idx = cur_idx
+            lo, hi = compute_linear_range(self._selection_anchor_idx, target_idx, total)
             self.grid_view.unselect_all()
-            self.grid_view.select_path(tp)
-            self.grid_view.set_cursor(tp, None, False)
-            self.grid_view.scroll_to_path(tp, False, 0.5, 0.5)
+            self.grid_view.set_cursor(target_tp, None, False)
+            for i in range(lo, hi + 1):
+                self.grid_view.select_path(Gtk.TreePath.new_from_indices([i]))
+        else:
+            self._selection_anchor_idx = target_idx
+            self.grid_view.unselect_all()
+            self.grid_view.set_cursor(target_tp, None, False)
+            self.grid_view.select_path(target_tp)
+        self.grid_view.scroll_to_path(target_tp, False, 0.5, 0.5)
+        return True
+
+    def _set_hover_index(self, idx: int) -> None:
+        if idx == self._hovered_idx:
+            return
+        store = self.grid_store if self.view_mode == "grid" else self.list_store
+        total = len(store)
+        if 0 <= self._hovered_idx < total and self._hovered_idx < len(self._normal_pixbufs):
+            store[self._hovered_idx][0] = self._normal_pixbufs[self._hovered_idx]
+        self._hovered_idx = idx
+        if 0 <= idx < total and idx < len(self._normal_pixbufs):
+            hov = self._hover_pixbufs[idx]
+            if hov is None and self._normal_pixbufs[idx] is not None:
+                hov = brighten_pixbuf(self._normal_pixbufs[idx])
+                self._hover_pixbufs[idx] = hov
+            if hov is not None:
+                store[idx][0] = hov
+
+    def _on_grid_motion(self, widget: Gtk.IconView, event: Gdk.EventMotion) -> bool:
+        tp = widget.get_path_at_pos(int(event.x), int(event.y))
+        self._set_hover_index(tp.get_indices()[0] if tp else -1)
+        return False
+
+    def _on_grid_leave(self, _widget: Gtk.IconView, _event: Gdk.EventCrossing) -> bool:
+        self._set_hover_index(-1)
+        return False
+
+    def _on_list_motion(self, widget: Gtk.TreeView, event: Gdk.EventMotion) -> bool:
+        hit = widget.get_path_at_pos(int(event.x), int(event.y))
+        self._set_hover_index(hit[0].get_indices()[0] if hit else -1)
+        return False
+
+    def _on_list_leave(self, _widget: Gtk.TreeView, _event: Gdk.EventCrossing) -> bool:
+        self._set_hover_index(-1)
+        return False
+
+    def _on_view_scroll(self, _widget: Gtk.Widget, event: Gdk.EventScroll) -> bool:
+        if not (event.state & Gdk.ModifierType.CONTROL_MASK):
+            return False
+        if event.direction == Gdk.ScrollDirection.UP or (event.direction == Gdk.ScrollDirection.SMOOTH and event.delta_y < 0):
+            self.app.adjust_zoom(+1)
+            return True
+        if event.direction == Gdk.ScrollDirection.DOWN or (event.direction == Gdk.ScrollDirection.SMOOTH and event.delta_y > 0):
+            self.app.adjust_zoom(-1)
             return True
         return False
 
@@ -1487,26 +1727,29 @@ class FilePane(Gtk.Box):
     def _update_entry_thumbnail(self, gen: int, uri: str, thumb_path: str) -> bool:
         if gen != self._thumb_gen:
             return False
-        if self.view_mode == "grid":
-            sz = ZOOM_LEVELS_GRID[self.app.zoom_idx]
-            for row in self.grid_store:
-                ent = row[2]
-                if ent and ent["uri"] == uri:
-                    try:
-                        row[0] = GdkPixbuf.Pixbuf.new_from_file_at_scale(thumb_path, sz, sz, True)
-                    except GLib.Error:
-                        pass
-                    break
-        elif self.view_mode == "details":
-            sz = ZOOM_LEVELS_LIST[self.app.zoom_idx]
-            for row in self.list_store:
-                ent = row[5]
-                if ent and ent["uri"] == uri:
-                    try:
-                        row[0] = GdkPixbuf.Pixbuf.new_from_file_at_scale(thumb_path, sz, sz, True)
-                    except GLib.Error:
-                        pass
-                    break
+        store = self.grid_store if self.view_mode == "grid" else (self.list_store if self.view_mode == "details" else None)
+        if store is None:
+            return False
+        sz = ZOOM_LEVELS_GRID[self.app.zoom_idx] if self.view_mode == "grid" else ZOOM_LEVELS_LIST[self.app.zoom_idx]
+        ent_col = 2 if self.view_mode == "grid" else 5
+        for idx, row in enumerate(store):
+            ent = row[ent_col]
+            if ent and ent["uri"] == uri:
+                try:
+                    pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(thumb_path, sz, sz, True)
+                    if idx < len(self._normal_pixbufs):
+                        self._normal_pixbufs[idx] = pb
+                        self._hover_pixbufs[idx] = None
+                    if idx == self._hovered_idx:
+                        hov = brighten_pixbuf(pb)
+                        if idx < len(self._hover_pixbufs):
+                            self._hover_pixbufs[idx] = hov
+                        row[0] = hov
+                    else:
+                        row[0] = pb
+                except GLib.Error:
+                    pass
+                break
         return False
 
     def _populate_columns(self) -> None:
@@ -1621,6 +1864,28 @@ class FilePane(Gtk.Box):
 
     def _on_view_button_press(self, widget: Gtk.Widget, event: Gdk.EventButton) -> bool:
         self.app.active_pane = self
+        if event.button == 1 and isinstance(widget, Gtk.IconView):
+            tp = widget.get_path_at_pos(int(event.x), int(event.y))
+            if (event.state & Gdk.ModifierType.SHIFT_MASK) and not (event.state & Gdk.ModifierType.CONTROL_MASK) and tp is not None:
+                widget.grab_focus()
+                total = len(self.grid_store)
+                target_idx = tp.get_indices()[0]
+                if self._selection_anchor_idx is None:
+                    ok, cur_path, _cell = widget.get_cursor()
+                    if ok and cur_path is not None:
+                        self._selection_anchor_idx = cur_path.get_indices()[0]
+                    else:
+                        sel = widget.get_selected_items()
+                        self._selection_anchor_idx = sel[0].get_indices()[0] if sel else target_idx
+                lo, hi = compute_linear_range(self._selection_anchor_idx, target_idx, total)
+                widget.unselect_all()
+                widget.set_cursor(tp, None, False)
+                for i in range(lo, hi + 1):
+                    widget.select_path(Gtk.TreePath.new_from_indices([i]))
+                return True
+            if not (event.state & (Gdk.ModifierType.SHIFT_MASK | Gdk.ModifierType.CONTROL_MASK)):
+                self._selection_anchor_idx = tp.get_indices()[0] if tp is not None else None
+            return False
         if event.button != 3:
             return False
         if isinstance(widget, Gtk.IconView):
@@ -1713,6 +1978,7 @@ class FlowMintFilesWindow(Gtk.Window):
 
         btn_new_tab = Gtk.Button.new_from_icon_name("list-add-symbolic", Gtk.IconSize.MENU)
         btn_new_tab.set_relief(Gtk.ReliefStyle.NONE)
+        btn_new_tab.set_can_focus(False)
         btn_new_tab.set_tooltip_text("Tab Baru (Ctrl+T)")
         btn_new_tab.connect("clicked", lambda *_: self.add_tab(HOME_URI))
         top_bar.pack_start(btn_new_tab, False, False, 2)
@@ -1722,11 +1988,13 @@ class FlowMintFilesWindow(Gtk.Window):
         top_bar.pack_start(spacer, True, True, 0)
 
         self.btn_dual = Gtk.ToggleButton(label="Dual Pane")
+        self.btn_dual.set_can_focus(False)
         self.btn_dual.set_tooltip_text("Panel Ganda (F3)")
         self.btn_dual.connect("toggled", lambda *_: self.toggle_dual_pane())
         top_bar.pack_end(self.btn_dual, False, False, 2)
 
         self.btn_preview = Gtk.ToggleButton(label="Pratinjau")
+        self.btn_preview.set_can_focus(False)
         self.btn_preview.set_tooltip_text("Panel Pratinjau Cepat (Spasi)")
         self.btn_preview.connect("toggled", lambda *_: self.toggle_preview_pane())
         top_bar.pack_end(self.btn_preview, False, False, 2)
@@ -1789,11 +2057,13 @@ class FlowMintFilesWindow(Gtk.Window):
 
         self.btn_z_out = Gtk.Button.new_from_icon_name("zoom-out-symbolic", Gtk.IconSize.MENU)
         self.btn_z_out.set_relief(Gtk.ReliefStyle.NONE)
+        self.btn_z_out.set_can_focus(False)
         self.btn_z_out.set_tooltip_text("Perkecil ukuran ikon (Ctrl+-)")
         self.btn_z_out.connect("clicked", lambda *_: self.adjust_zoom(-1))
         self.zoom_lbl = Gtk.Label(label=f"{ZOOM_LEVELS_GRID[self.zoom_idx]}px")
         self.btn_z_in = Gtk.Button.new_from_icon_name("zoom-in-symbolic", Gtk.IconSize.MENU)
         self.btn_z_in.set_relief(Gtk.ReliefStyle.NONE)
+        self.btn_z_in.set_can_focus(False)
         self.btn_z_in.set_tooltip_text("Perbesar ukuran ikon (Ctrl++)")
         self.btn_z_in.connect("clicked", lambda *_: self.adjust_zoom(+1))
         sb.pack_end(self.btn_z_in, False, False, 0)
@@ -1970,6 +2240,7 @@ class FlowMintFilesWindow(Gtk.Window):
             row_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
             row_box.get_style_context().add_class("fm-side-row")
             b = Gtk.Button()
+            b.set_can_focus(False)
             b.get_style_context().add_class("fm-side-btn")
             inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
             if color_hex:
@@ -2011,6 +2282,7 @@ class FlowMintFilesWindow(Gtk.Window):
             row_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
             row_box.get_style_context().add_class("fm-side-row")
             b = Gtk.Button()
+            b.set_can_focus(False)
             b.get_style_context().add_class("fm-side-btn")
             inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
             inner.pack_start(Gtk.Image.new_from_icon_name(drv["icon"], Gtk.IconSize.MENU), False, False, 0)
@@ -2026,12 +2298,14 @@ class FlowMintFilesWindow(Gtk.Window):
             # Mount/Unmount indicator icon button only (no verbose text)
             if drv["mounted"] and drv["can_unmount"]:
                 eb = Gtk.Button.new_from_icon_name("media-eject-symbolic", Gtk.IconSize.MENU)
+                eb.set_can_focus(False)
                 eb.get_style_context().add_class("fm-side-icon-btn")
                 eb.set_tooltip_text("Lepas perangkat")
                 eb.connect("clicked", lambda _w, d=drv: self._unmount_drive(d))
                 row_box.pack_end(eb, False, False, 0)
             elif not drv["mounted"]:
                 mb = Gtk.Button.new_from_icon_name("media-playback-start-symbolic", Gtk.IconSize.MENU)
+                mb.set_can_focus(False)
                 mb.get_style_context().add_class("fm-side-icon-btn")
                 mb.set_tooltip_text("Pasang perangkat")
                 mb.connect("clicked", lambda _w, d=drv: self.active_pane and self.open_or_mount_drive(self.active_pane, d))
@@ -2043,6 +2317,7 @@ class FlowMintFilesWindow(Gtk.Window):
         heading("JARINGAN")
         side_btn("Jelajahi Jaringan", "network-workgroup", "network:///")
         conn_btn = Gtk.Button()
+        conn_btn.set_can_focus(False)
         conn_btn.get_style_context().add_class("fm-side-btn")
         cr_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         cr_box.pack_start(Gtk.Image.new_from_icon_name("network-server", Gtk.IconSize.MENU), False, False, 0)
@@ -2163,8 +2438,10 @@ class FlowMintFilesWindow(Gtk.Window):
         tab_btn.get_style_context().add_class("fm-tab")
         sel_btn = Gtk.Button(label=pane1.title_label())
         sel_btn.set_relief(Gtk.ReliefStyle.NONE)
+        sel_btn.set_can_focus(False)
         close_btn = Gtk.Button(label="×")
         close_btn.set_relief(Gtk.ReliefStyle.NONE)
+        close_btn.set_can_focus(False)
         tab_btn.pack_start(sel_btn, False, False, 0)
         tab_btn.pack_start(close_btn, False, False, 0)
         self.tabs_box.pack_start(tab_btn, False, False, 0)
@@ -2193,9 +2470,11 @@ class FlowMintFilesWindow(Gtk.Window):
         self.btn_dual.set_active(rec["pane2"] is not None)
         self.sync_sidebar_selection(self.active_pane.location)
         self.update_status(self.active_pane, self.active_pane.selected_entries())
+        self.active_pane.focus_active_view()
 
     def close_tab(self, rec: dict[str, Any]) -> None:
         if len(self.tabs) <= 1:
+            self.close()
             return
         idx = self.tabs.index(rec)
         self.tabs.remove(rec)
@@ -2507,12 +2786,27 @@ class FlowMintFilesWindow(Gtk.Window):
         ctrl = bool(event.state & Gdk.ModifierType.CONTROL_MASK)
         alt = bool(event.state & Gdk.ModifierType.MOD1_MASK)
         shift = bool(event.state & Gdk.ModifierType.SHIFT_MASK)
-        kv = event.keyval
+        kv = Gdk.keyval_to_lower(event.keyval)
         pane = self.active_pane
         typing = bool(pane and (pane.path_edit_mode or pane.search_entry.has_focus()))
 
+        if ctrl and kv in (Gdk.KEY_Tab, Gdk.KEY_ISO_Left_Tab, Gdk.KEY_Page_Down, Gdk.KEY_Page_Up):
+            if len(self.tabs) > 1:
+                cur = self.current_tab()
+                idx = self.tabs.index(cur) if cur in self.tabs else 0
+                step = -1 if (shift or kv in (Gdk.KEY_ISO_Left_Tab, Gdk.KEY_Page_Up)) else 1
+                self.switch_tab(self.tabs[(idx + step) % len(self.tabs)])
+            return True
+        if alt and not ctrl and Gdk.KEY_1 <= kv <= Gdk.KEY_9:
+            t_idx = kv - Gdk.KEY_1
+            if t_idx < len(self.tabs):
+                self.switch_tab(self.tabs[t_idx])
+            return True
         if ctrl and kv == Gdk.KEY_t:
             self.add_tab(pane.location if pane else HOME_URI)
+            return True
+        if ctrl and shift and kv == Gdk.KEY_n and pane:
+            self._create_folder(pane)
             return True
         if ctrl and kv == Gdk.KEY_n:
             subprocess.Popen([sys.executable, __file__], start_new_session=True)
@@ -2525,7 +2819,7 @@ class FlowMintFilesWindow(Gtk.Window):
         if ctrl and kv == Gdk.KEY_q:
             self.close()
             return True
-        if ctrl and kv == Gdk.KEY_l and pane:
+        if ((ctrl and kv == Gdk.KEY_l) or (alt and kv == Gdk.KEY_d)) and pane:
             pane.set_path_edit_mode(True)
             return True
         if ctrl and kv == Gdk.KEY_f and pane:
@@ -2537,6 +2831,13 @@ class FlowMintFilesWindow(Gtk.Window):
         if ctrl and kv == Gdk.KEY_d and pane and pane.location.startswith("file://"):
             toggle_bookmark(pane.location)
             self.rebuild_sidebar()
+            return True
+        if ctrl and kv == Gdk.KEY_r and pane:
+            pane.refresh()
+            return True
+        if ctrl and not shift and not alt and kv in (Gdk.KEY_1, Gdk.KEY_2, Gdk.KEY_3) and pane:
+            modes = {Gdk.KEY_1: "grid", Gdk.KEY_2: "details", Gdk.KEY_3: "columns"}
+            pane.set_view_mode(modes[kv])
             return True
         if ctrl and kv == Gdk.KEY_a and pane and not typing:
             pane.select_all()
@@ -2550,9 +2851,6 @@ class FlowMintFilesWindow(Gtk.Window):
         if ctrl and kv in (Gdk.KEY_0, Gdk.KEY_KP_0):
             self.set_zoom_idx(DEFAULT_ZOOM_IDX)
             return True
-        if ctrl and shift and kv == Gdk.KEY_N and pane:
-            self._create_folder(pane)
-            return True
         if kv == Gdk.KEY_BackSpace and pane and not typing:
             pane.go_back()
             return True
@@ -2565,11 +2863,19 @@ class FlowMintFilesWindow(Gtk.Window):
         if alt and kv == Gdk.KEY_Up and pane:
             pane.go_up()
             return True
-        if alt and kv == Gdk.KEY_Return and pane:
+        if alt and kv == Gdk.KEY_Home and pane:
+            pane.navigate(HOME_URI)
+            return True
+        if ((alt and kv == Gdk.KEY_Return) or (ctrl and kv == Gdk.KEY_i)) and pane and not typing:
             sel = pane.selected_entries()
             if len(sel) == 1:
                 self._show_properties(sel[0])
             return True
+        if (ctrl or shift) and kv in (Gdk.KEY_Return, Gdk.KEY_KP_Enter) and pane and not typing:
+            sel = pane.selected_entries()
+            if len(sel) == 1 and sel[0].get("is_dir"):
+                self.add_tab(sel[0]["uri"])
+                return True
         if kv == Gdk.KEY_F3:
             self.btn_dual.set_active(not self.btn_dual.get_active())
             return True
