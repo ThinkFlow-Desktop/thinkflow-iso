@@ -874,7 +874,8 @@ class FlowMintControlCenter extends Applet.IconApplet {
             const cssPath = `${this.metadata.path}/stylesheet.css`;
             if (!GLib.file_test(cssPath, GLib.FileTest.EXISTS)) return;
             const theme = St.ThemeContext.get_for_stage(global.stage).get_theme();
-            if (theme) {
+            if (theme && this._loadedTheme !== theme) {
+                this._loadedTheme = theme;
                 theme.load_stylesheet(cssPath);
             }
         } catch (_e) {}

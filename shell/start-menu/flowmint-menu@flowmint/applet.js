@@ -23,6 +23,7 @@ class FlowMintMenuApplet extends Applet.TextIconApplet {
         super(orientation, panelHeight, instanceId);
         this.metadata = metadata;
         this.setAllowedLayout(Applet.AllowedLayout.BOTH);
+        this._loadedTheme = null;
         this._ensureAppletStylesheet();
         const themeCtx = St.ThemeContext.get_for_stage(global.stage);
         this._themeCtxChangedId = themeCtx ? themeCtx.connect("changed", () => this._ensureAppletStylesheet()) : 0;
@@ -44,6 +45,11 @@ class FlowMintMenuApplet extends Applet.TextIconApplet {
         this.menuManager.addMenu(this.menu);
 
         this._allApps = [];
+        this._appRecords = [];
+        this._appRecordById = new Map();
+        this._orderDirty = false;
+        this._batchIdleId = 0;
+        this._searchTimeoutId = 0;
         this._categories = [];
         this._activeCategory = "__all__";
         this._catButtons = {};
@@ -90,19 +96,27 @@ class FlowMintMenuApplet extends Applet.TextIconApplet {
         this.set_applet_label(this.menuLabel || "");
     }
 
+    _toggleMenuInstant() {
+        if (this.menu.isOpen) {
+            this.menu.close(false);
+        } else {
+            this.menu.open(false);
+        }
+    }
+
     _bindKey() {
         Main.keybindingManager.removeHotKey("flowmint-menu-toggle");
         if (this.overlayKey) {
             Main.keybindingManager.addHotKey("flowmint-menu-toggle", this.overlayKey, () => {
                 if (!Main.overview.visible && !Main.expo.visible) {
-                    this.menu.toggle();
+                    this._toggleMenuInstant();
                 }
             });
         }
     }
 
     on_applet_clicked() {
-        this.menu.toggle();
+        this._toggleMenuInstant();
     }
 
     _ensureAppletStylesheet() {
@@ -111,13 +125,22 @@ class FlowMintMenuApplet extends Applet.TextIconApplet {
             const cssPath = `${this.metadata.path}/stylesheet.css`;
             if (!GLib.file_test(cssPath, GLib.FileTest.EXISTS)) return;
             const theme = St.ThemeContext.get_for_stage(global.stage).get_theme();
-            if (theme) {
+            if (theme && this._loadedTheme !== theme) {
+                this._loadedTheme = theme;
                 theme.load_stylesheet(cssPath);
             }
         } catch (_e) {}
     }
 
     on_applet_removed_from_panel() {
+        if (this._batchIdleId) {
+            GLib.source_remove(this._batchIdleId);
+            this._batchIdleId = 0;
+        }
+        if (this._searchTimeoutId) {
+            GLib.source_remove(this._searchTimeoutId);
+            this._searchTimeoutId = 0;
+        }
         if (this._themeCtxChangedId) {
             try { St.ThemeContext.get_for_stage(global.stage).disconnect(this._themeCtxChangedId); } catch (_e) {}
             this._themeCtxChangedId = 0;
@@ -226,11 +249,15 @@ class FlowMintMenuApplet extends Applet.TextIconApplet {
         catScroll.add_actor(this._catBox);
         columns.add(catScroll, { y_fill: true });
 
-        // Right column: Applications
-        const appScroll = new St.ScrollView({ style_class: "fm-apps-scroll", hscrollbar_policy: Gtk.PolicyType.NEVER, vscrollbar_policy: Gtk.PolicyType.AUTOMATIC });
+        // Right column: Applications & Recent Files (separate containers so _appBox actors stay cached)
+        this._appScroll = new St.ScrollView({ style_class: "fm-apps-scroll", hscrollbar_policy: Gtk.PolicyType.NEVER, vscrollbar_policy: Gtk.PolicyType.AUTOMATIC });
+        const appScrollContent = new St.BoxLayout({ vertical: true });
         this._appBox = new St.BoxLayout({ style_class: "fm-apps-box", vertical: true });
-        appScroll.add_actor(this._appBox);
-        columns.add(appScroll, { expand: true, y_fill: true });
+        this._recentBox = new St.BoxLayout({ style_class: "fm-apps-box", vertical: true, visible: false });
+        appScrollContent.add(this._appBox);
+        appScrollContent.add(this._recentBox);
+        this._appScroll.add_actor(appScrollContent);
+        columns.add(this._appScroll, { expand: true, y_fill: true });
 
         // Bottom full-width search bar
         this._searchEntry = new St.Entry({
@@ -272,8 +299,69 @@ class FlowMintMenuApplet extends Applet.TextIconApplet {
         return btn;
     }
 
+    _createAppButton(app) {
+        const btn = new St.Button({ style_class: "fm-app-btn", x_align: St.Align.START, x_fill: true, reactive: true });
+        const row = new St.BoxLayout({ vertical: false, style: "spacing: 10px;" });
+        row.add(app.create_icon_texture(28), { y_align: St.Align.MIDDLE });
+
+        const textCol = new St.BoxLayout({ vertical: true, y_align: Clutter.ActorAlign.CENTER });
+        const title = new St.Label({ text: app.get_name(), style_class: "fm-app-title" });
+        title.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        textCol.add(title);
+
+        const descText = app.get_description();
+        if (descText) {
+            const desc = new St.Label({ text: descText, style_class: "fm-app-desc" });
+            desc.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+            textCol.add(desc);
+        }
+
+        row.add(textCol, { expand: true });
+        btn.set_child(row);
+        btn.connect("clicked", () => {
+            this.menu.close(false);
+            app.open_new_window(-1);
+        });
+        return btn;
+    }
+
+    _buildAppRecord(app) {
+        const name = app.get_name() || "";
+        const desc = app.get_description() || "";
+        const id = app.get_id() || "";
+        const info = app.get_app_info ? app.get_app_info() : null;
+        const generic = info && info.get_generic_name ? (info.get_generic_name() || "") : "";
+        const cats = info && info.get_categories ? (info.get_categories() || "") : "";
+        let keywords = "";
+        if (info && info.get_keywords) {
+            try {
+                keywords = (info.get_keywords() || []).join(" ");
+            } catch (_e) {}
+        }
+        const actor = this._createAppButton(app);
+        actor.visible = false;
+        return {
+            app,
+            id,
+            actor,
+            nameLow: name.toLowerCase(),
+            descLow: desc.toLowerCase(),
+            idLow: id.toLowerCase(),
+            genericLow: generic.toLowerCase(),
+            catsLow: cats.toLowerCase(),
+            keywordsLow: keywords.toLowerCase(),
+        };
+    }
+
     _loadData() {
+        if (this._batchIdleId) {
+            GLib.source_remove(this._batchIdleId);
+            this._batchIdleId = 0;
+        }
         this._allApps = [];
+        this._appRecords = [];
+        this._appRecordById = new Map();
+        this._orderDirty = false;
         this._categories = [];
         const seenIds = new Set();
 
@@ -306,7 +394,6 @@ class FlowMintMenuApplet extends Applet.TextIconApplet {
                 }
             }
         }
-        this._allApps.sort((a, b) => a.get_name().localeCompare(b.get_name()));
 
         // FlowSuite: dedicated folder for all core FlowMint suite applications
         const suiteDesktopIds = [
@@ -331,7 +418,16 @@ class FlowMintMenuApplet extends Applet.TextIconApplet {
                 }
             }
         }
+        this._allApps.sort((a, b) => a.get_name().localeCompare(b.get_name()));
         this._categories = this._categories.filter((c) => c.id !== "FlowSuite" && c.name !== "FlowSuite");
+
+        this._appBox.destroy_all_children();
+        for (const app of this._allApps) {
+            const rec = this._buildAppRecord(app);
+            this._appRecords.push(rec);
+            this._appRecordById.set(rec.id, rec);
+            this._appBox.add(rec.actor);
+        }
 
         this._populateSidebarFavorites();
         this._populateCategories();
@@ -432,77 +528,123 @@ class FlowMintMenuApplet extends Applet.TextIconApplet {
     }
 
     _onSearchChanged() {
+        if (this._searchTimeoutId) {
+            GLib.source_remove(this._searchTimeoutId);
+            this._searchTimeoutId = 0;
+        }
         const query = this._searchEntry.get_text().trim().toLowerCase();
         if (!query) {
             this._renderCategory(this._activeCategory);
             return;
         }
-        const scored = [];
-        for (const app of this._allApps) {
-            const name = (app.get_name() || "").toLowerCase();
-            const desc = (app.get_description() || "").toLowerCase();
-            const id = (app.get_id() || "").toLowerCase();
-            const info = app.get_app_info ? app.get_app_info() : null;
-            const generic = info && info.get_generic_name ? (info.get_generic_name() || "").toLowerCase() : "";
-            const cats = info && info.get_categories ? (info.get_categories() || "").toLowerCase() : "";
-            let keywords = "";
-            if (info && info.get_keywords) {
-                try {
-                    keywords = (info.get_keywords() || []).join(" ").toLowerCase();
-                } catch (_e) {}
+        this._searchTimeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 25, () => {
+            this._searchTimeoutId = 0;
+            const scored = [];
+            for (const rec of this._appRecords) {
+                let score = 0;
+                if (rec.nameLow.startsWith(query)) score = 4;
+                else if (rec.nameLow.includes(query)) score = 3;
+                else if (rec.genericLow.includes(query) || rec.idLow.includes(query)) score = 2;
+                else if (rec.descLow.includes(query) || rec.keywordsLow.includes(query) || rec.catsLow.includes(query)) score = 1;
+                if (score > 0) scored.push({ rec, score });
             }
-            let score = 0;
-            if (name.startsWith(query)) score = 4;
-            else if (name.includes(query)) score = 3;
-            else if (generic.includes(query) || id.includes(query)) score = 2;
-            else if (desc.includes(query) || keywords.includes(query) || cats.includes(query)) score = 1;
-            if (score > 0) scored.push({ app, score, name });
-        }
-        scored.sort((a, b) => (b.score - a.score) || a.name.localeCompare(b.name));
-        this._renderApps(scored.map((item) => item.app));
+            scored.sort((a, b) => (b.score - a.score) || a.rec.nameLow.localeCompare(b.rec.nameLow));
+            this._renderApps(scored.map((item) => item.rec.app), true);
+            return GLib.SOURCE_REMOVE;
+        });
     }
 
-    _renderApps(apps) {
-        this._appBox.destroy_all_children();
+    _renderApps(apps, isSearchOrder = false) {
+        if (this._batchIdleId) {
+            GLib.source_remove(this._batchIdleId);
+            this._batchIdleId = 0;
+        }
+        this._recentBox.hide();
+        this._appBox.show();
         this._visibleApps = apps;
 
+        const adj = this._appScroll ? this._appScroll.get_vscroll_bar().get_adjustment() : null;
+        if (adj) adj.set_value(0);
+
+        const targetRecords = [];
+        const wantedSet = new Set();
         for (const app of apps) {
-            const btn = new St.Button({ style_class: "fm-app-btn", x_align: St.Align.START, x_fill: true, reactive: true });
-            const row = new St.BoxLayout({ vertical: false, style: "spacing: 10px;" });
-            row.add(app.create_icon_texture(28), { y_align: St.Align.MIDDLE });
-
-            const textCol = new St.BoxLayout({ vertical: true, y_align: Clutter.ActorAlign.CENTER });
-            const title = new St.Label({ text: app.get_name(), style_class: "fm-app-title" });
-            title.clutter_text.ellipsize = Pango.EllipsizeMode.END;
-            textCol.add(title);
-
-            const descText = app.get_description();
-            if (descText) {
-                const desc = new St.Label({ text: descText, style_class: "fm-app-desc" });
-                desc.clutter_text.ellipsize = Pango.EllipsizeMode.END;
-                textCol.add(desc);
+            const rec = this._appRecordById.get(app.get_id());
+            if (rec && !wantedSet.has(rec)) {
+                wantedSet.add(rec);
+                targetRecords.push(rec);
             }
+        }
 
-            row.add(textCol, { expand: true });
-            btn.set_child(row);
-            btn.connect("clicked", () => {
-                this.menu.close();
-                app.open_new_window(-1);
+        if (isSearchOrder) {
+            for (let i = 0; i < targetRecords.length; i++) {
+                this._appBox.set_child_at_index(targetRecords[i].actor, i);
+            }
+            this._orderDirty = true;
+        } else if (this._orderDirty) {
+            for (let i = 0; i < this._appRecords.length; i++) {
+                this._appBox.set_child_at_index(this._appRecords[i].actor, i);
+            }
+            this._orderDirty = false;
+        }
+
+        for (const rec of this._appRecords) {
+            if (!wantedSet.has(rec) && rec.actor.visible) {
+                rec.actor.visible = false;
+            }
+        }
+
+        const INITIAL_BATCH = 12;
+        const firstCount = Math.min(INITIAL_BATCH, targetRecords.length);
+        for (let i = 0; i < firstCount; i++) {
+            targetRecords[i].actor.visible = true;
+        }
+        for (let i = firstCount; i < targetRecords.length; i++) {
+            targetRecords[i].actor.visible = false;
+        }
+
+        if (targetRecords.length > INITIAL_BATCH) {
+            let nextIdx = INITIAL_BATCH;
+            this._batchIdleId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+                const end = Math.min(nextIdx + 24, targetRecords.length);
+                for (let i = nextIdx; i < end; i++) {
+                    targetRecords[i].actor.visible = true;
+                }
+                nextIdx = end;
+                if (nextIdx >= targetRecords.length) {
+                    this._batchIdleId = 0;
+                    return GLib.SOURCE_REMOVE;
+                }
+                return GLib.SOURCE_CONTINUE;
             });
-            this._appBox.add(btn);
         }
     }
 
     _renderRecentFiles() {
-        this._appBox.destroy_all_children();
+        if (this._batchIdleId) {
+            GLib.source_remove(this._batchIdleId);
+            this._batchIdleId = 0;
+        }
+        this._appBox.hide();
+        this._recentBox.show();
+        this._recentBox.destroy_all_children();
         this._visibleApps = [];
-        const items = Gtk.RecentManager.get_default().get_items()
-            .filter((it) => it.exists())
-            .sort((a, b) => b.get_modified() - a.get_modified())
-            .slice(0, 15);
+
+        const adj = this._appScroll ? this._appScroll.get_vscroll_bar().get_adjustment() : null;
+        if (adj) adj.set_value(0);
+
+        const rawItems = Gtk.RecentManager.get_default().get_items()
+            .sort((a, b) => b.get_modified() - a.get_modified());
+        const items = [];
+        for (const it of rawItems) {
+            if (it.is_local() && it.exists()) {
+                items.push(it);
+                if (items.length >= 15) break;
+            }
+        }
 
         if (items.length === 0) {
-            this._appBox.add(new St.Label({ text: "Belum ada file terbaru.", style_class: "fm-app-desc", style: "padding: 12px;" }));
+            this._recentBox.add(new St.Label({ text: "Belum ada file terbaru.", style_class: "fm-app-desc", style: "padding: 12px;" }));
             return;
         }
 
@@ -527,10 +669,10 @@ class FlowMintMenuApplet extends Applet.TextIconApplet {
             row.add(textCol, { expand: true });
             btn.set_child(row);
             btn.connect("clicked", () => {
-                this.menu.close();
+                this.menu.close(false);
                 Gio.AppInfo.launch_default_for_uri(uri, null);
             });
-            this._appBox.add(btn);
+            this._recentBox.add(btn);
         }
     }
 }
