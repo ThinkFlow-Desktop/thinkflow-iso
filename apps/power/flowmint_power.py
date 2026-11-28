@@ -47,10 +47,18 @@ _APP_NAME_MAP: dict[str, str] = {
     "cinnamon": "Cinnamon Desktop",
     "nemo": "Nemo",
     "nemo-desktop": "Nemo Desktop",
-    "flowmint-files": "FlowMint Files",
-    "flowmint-power": "FlowMint Power",
-    "flowmint-viz": "FlowMint Visualizer",
-    "flowmint-lyrics": "FlowMint Lirik",
+    "nautilus": "Files (GNOME)",
+    "thunar": "Thunar",
+    "dolphin": "Dolphin",
+    "pcmanfm": "PCManFM",
+    "flowmint-files": "ThinkFlow Files",
+    "flowmint-power": "ThinkFlow Power",
+    "flowmint-viz": "ThinkFlow Visualizer",
+    "flowmint-lyrics": "ThinkFlow Lirik",
+    "thinkflow-files": "ThinkFlow Files",
+    "thinkflow-power": "ThinkFlow Power",
+    "thinkflow-viz": "ThinkFlow Visualizer",
+    "thinkflow-lyrics": "ThinkFlow Lirik",
     "xorg": "Xorg Display",
     "pulseaudio": "PulseAudio",
     "pipewire": "PipeWire",
@@ -950,7 +958,7 @@ def run_gui() -> int:
 
     class PowerWindow(Gtk.Window):
         def __init__(self) -> None:
-            super().__init__(title="FlowMint Power Management")
+            super().__init__(title="ThinkFlow Power Management")
             self.get_style_context().add_class("pm-win")
             self.set_default_size(1060, 680)
             self.set_position(Gtk.WindowPosition.CENTER)
@@ -979,7 +987,7 @@ def run_gui() -> int:
             hb = Gtk.HeaderBar()
             hb.get_style_context().add_class("pm-header")
             hb.set_show_close_button(True)
-            hb.set_title("FlowMint Power Management")
+            hb.set_title("ThinkFlow Power Management")
             hb.set_subtitle("Pengaturan TLP &amp; Analisis Daya Real-Time")
 
             self._ac_badge = Gtk.Label()

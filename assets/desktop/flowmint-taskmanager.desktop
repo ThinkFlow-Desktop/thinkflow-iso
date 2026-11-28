@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 [Desktop Entry]
 Type=Application
-Name=FlowMint Task Manager
+Name=ThinkFlow Task Manager
 Comment=Pantau proses, performa, startup, pengguna, dan layanan (Ctrl+Shift+Esc)
 Exec=flowmint-taskmanager
 Icon=utilities-system-monitor

@@ -167,6 +167,28 @@ class TestPhase5(unittest.TestCase):
             res = subprocess.run(["bash", "-n", str(sh)], capture_output=True, text=True)
             self.assertEqual(res.returncode, 0, f"Syntax error in {sh}: {res.stderr}")
 
+    def test_deb_packaging_and_sync_scripts(self):
+        import tempfile
+
+        for rel in ("packaging/build-debs.sh", "sync-repos.sh"):
+            sh = REPO_ROOT / rel
+            self.assertTrue(sh.is_file(), f"Missing {rel}")
+            res = subprocess.run(["bash", "-n", str(sh)], capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, f"Syntax error in {sh}: {res.stderr}")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            res = subprocess.run(
+                ["bash", str(REPO_ROOT / "packaging/build-debs.sh"), "thinkflow-suite-only", "1.0.0", tmp],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            deb = pathlib.Path(tmp) / "thinkflow-suite-only_1.0.0_all.deb"
+            self.assertTrue(deb.is_file())
+            info = subprocess.run(["dpkg-deb", "--info", str(deb)], capture_output=True, text=True, check=True).stdout
+            self.assertIn("thinkflow-hud", info)
+            self.assertNotIn("thinkflow-shell", info)
+
 
 if __name__ == "__main__":
     unittest.main()

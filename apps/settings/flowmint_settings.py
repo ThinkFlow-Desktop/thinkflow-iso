@@ -33,6 +33,38 @@ S_PRIV = "org.cinnamon.desktop.privacy"
 S_COLOR = "org.cinnamon.settings-daemon.plugins.color"
 S_A11Y = "org.cinnamon.desktop.a11y.applications"
 
+SCHEMA_FALLBACKS: dict[str, str] = {
+    S_IF: "org.gnome.desktop.interface",
+    S_PWR: "org.gnome.settings-daemon.plugins.power",
+    S_MOUSE: "org.gnome.desktop.peripherals.mouse",
+    S_TP: "org.gnome.desktop.peripherals.touchpad",
+    S_KB: "org.gnome.desktop.peripherals.keyboard",
+    S_SCR: "org.gnome.desktop.screensaver",
+    S_SES: "org.gnome.desktop.session",
+    S_SND: "org.gnome.desktop.sound",
+    S_NOT: "org.gnome.desktop.notifications",
+    S_BG: "org.gnome.desktop.background",
+    S_PRIV: "org.gnome.desktop.privacy",
+    S_COLOR: "org.gnome.settings-daemon.plugins.color",
+    S_A11Y: "org.gnome.desktop.a11y.applications",
+}
+
+
+def resolve_gsettings_schema(schema: str, key: str, schema_src=None) -> tuple[str, str] | None:
+    """Resolve Cinnamon schema or fallback to standard GNOME/freedesktop schema on non-Cinnamon DEs."""
+    if schema_src is None:
+        from gi.repository import Gio
+        schema_src = Gio.SettingsSchemaSource.get_default()
+    if schema_src is None:
+        return None
+    for candidate in (schema, SCHEMA_FALLBACKS.get(schema)):
+        if not candidate:
+            continue
+        src = schema_src.lookup(candidate, True)
+        if src is not None and src.has_key(key):
+            return (candidate, key)
+    return None
+
 TIME_OPTS = [("Tidak pernah", 0), ("1 menit", 60), ("2 menit", 120), ("5 menit", 300), ("10 menit", 600), ("15 menit", 900), ("30 menit", 1800), ("1 jam", 3600)]
 POWER_ACTIONS = [("Tidak melakukan apa-apa", "nothing"), ("Tidur (Suspend)", "suspend"), ("Hibernasi", "hibernate"), ("Matikan layar", "blank"), ("Matikan komputer", "shutdown")]
 
@@ -351,11 +383,15 @@ def run_gui(start_page: str | None = None) -> int:
             settings_cache[schema] = Gio.Settings.new(schema) if schema_src.lookup(schema, True) else None
         return settings_cache[schema]
 
-    def key_info(schema: str, key: str):
-        src = schema_src.lookup(schema, True)
-        if src is None or not src.has_key(key):
-            return None
-        return src.get_key(key)
+    def resolve_row_settings(schema: str, key: str):
+        resolved = resolve_gsettings_schema(schema, key, schema_src)
+        if not resolved:
+            return None, None
+        eff_schema, eff_key = resolved
+        st = get_settings(eff_schema)
+        src = schema_src.lookup(eff_schema, True)
+        ki = src.get_key(eff_key) if src and src.has_key(eff_key) else None
+        return st, ki
 
     def spawn(args: list[str]):
         try:
@@ -365,7 +401,7 @@ def run_gui(start_page: str | None = None) -> int:
 
     class SettingsWindow(Gtk.Window):
         def __init__(self):
-            super().__init__(title="FlowMint Settings")
+            super().__init__(title="ThinkFlow Settings")
             self.set_default_size(980, 620)
             self.set_position(Gtk.WindowPosition.CENTER)
             self.set_icon_name("preferences-system")
@@ -502,7 +538,7 @@ def run_gui(start_page: str | None = None) -> int:
         # ---------- spec-driven rows ----------
         def _build_spec_row(self, pid, card, r):
             kind, label, desc, schema, key, extra = r
-            st, ki = get_settings(schema), key_info(schema, key)
+            st, ki = resolve_row_settings(schema, key)
             if st is None or ki is None:
                 return
             tstr = ki.get_value_type().dup_string()

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 [Desktop Entry]
 Type=Application
-Name=FlowMint Files
+Name=ThinkFlow Files
 GenericName=File Manager
 Comment=Pengelola berkas modern bergaya Files dengan mesin GIO/GVfs untuk FlowMint
 Exec=flowmint-files %U

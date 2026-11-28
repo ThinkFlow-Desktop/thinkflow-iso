@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""FlowMint F11 Drivers (GTK3 + PyGObject): detects GPU/hardware & integrates Mint Driver Manager."""
+"""ThinkFlow Drivers (GTK3 + PyGObject): detects GPU/hardware & integrates Debian/Ubuntu driver/firmware tools."""
 
 import shutil
 import subprocess
@@ -44,14 +44,20 @@ def detect_hardware_drivers() -> list[dict[str, str]]:
 
 
 def check_additional_drivers() -> str:
-    """Read-only check for additional proprietary/optional drivers (never installs anything)."""
-    if not shutil.which("ubuntu-drivers"):
-        return "Driver bawaan kernel aktif. Buka Driver Manager Mint bila ingin memeriksa driver tambahan."
-    res = subprocess.run(["ubuntu-drivers", "devices"], capture_output=True, text=True, check=False, timeout=15)
-    out = res.stdout.strip()
-    if not out:
-        return "Tidak ada driver tambahan yang diperlukan — semua perangkat berjalan dengan driver bawaan kernel."
-    return out
+    """Read-only check for additional proprietary/optional drivers & firmware (never installs anything)."""
+    notes: list[str] = []
+    if shutil.which("ubuntu-drivers"):
+        try:
+            res = subprocess.run(["ubuntu-drivers", "devices"], capture_output=True, text=True, check=False, timeout=15)
+            out = res.stdout.strip()
+            notes.append(out if out else "Semua perangkat berjalan dengan driver bawaan kernel (ubuntu-drivers).")
+        except (OSError, subprocess.SubprocessError):
+            pass
+    elif shutil.which("fwupdmgr"):
+        notes.append("Driver bawaan kernel aktif. Gunakan `fwupdmgr get-updates` untuk memeriksa pembaruan firmware.")
+    else:
+        notes.append("Driver bawaan kernel aktif. Periksa repositori Debian/Ubuntu (non-free-firmware) bila memerlukan firmware tambahan.")
+    return "\n".join(notes)
 
 
 def run_gui() -> int:
@@ -62,7 +68,7 @@ def run_gui() -> int:
 
     class DriversWindow(Gtk.Window):
         def __init__(self):
-            super().__init__(title="FlowMint Drivers")
+            super().__init__(title="ThinkFlow Drivers")
             self.set_default_size(840, 500)
             self.set_position(Gtk.WindowPosition.CENTER)
             self.set_icon_name("preferences-desktop-display")
@@ -76,7 +82,7 @@ def run_gui() -> int:
             root.pack_start(hdr, False, False, 0)
 
             note = Gtk.Label(
-                label="FlowMint hanya mendeteksi perangkat dan tidak pernah memasang driver tanpa persetujuan Anda.",
+                label="ThinkFlow hanya mendeteksi perangkat dan tidak pernah memasang driver tanpa persetujuan Anda.",
                 xalign=0,
             )
             note.set_line_wrap(True)
@@ -105,7 +111,7 @@ def run_gui() -> int:
             btns = Gtk.Box(spacing=8)
             refresh_btn = Gtk.Button(label="Pindai Ulang")
             refresh_btn.connect("clicked", lambda _w: self._refresh())
-            dm_btn = Gtk.Button(label="Buka Driver Manager Mint")
+            dm_btn = Gtk.Button(label="Kelola Driver & Firmware")
             dm_btn.get_style_context().add_class("suggested-action")
             dm_btn.connect("clicked", self._open_driver_manager)
             btns.pack_start(refresh_btn, False, False, 0)
@@ -121,15 +127,23 @@ def run_gui() -> int:
             self._extra_lbl.set_text(check_additional_drivers())
 
         def _open_driver_manager(self, _btn):
-            if shutil.which("mintdrivers"):
-                subprocess.Popen(["mintdrivers"])
-            else:
-                dlg = Gtk.MessageDialog(
-                    transient_for=self, flags=0, message_type=Gtk.MessageType.INFO,
-                    buttons=Gtk.ButtonsType.OK, text="Driver Manager Mint (mintdrivers) tidak ditemukan.",
-                )
-                dlg.run()
-                dlg.destroy()
+            for cmd in (
+                ["software-properties-gtk", "--open-tab=4"],
+                ["mintdrivers"],
+                ["gnome-firmware"],
+            ):
+                if shutil.which(cmd[0]):
+                    subprocess.Popen(cmd)
+                    return
+            dlg = Gtk.MessageDialog(
+                transient_for=self,
+                flags=0,
+                message_type=Gtk.MessageType.INFO,
+                buttons=Gtk.ButtonsType.OK,
+                text="Alat driver grafis tidak ditemukan. Perangkat Anda menggunakan driver kernel Linux (lihat daftar di atas atau gunakan fwupdmgr / apt).",
+            )
+            dlg.run()
+            dlg.destroy()
 
     win = DriversWindow()
     win.connect("destroy", Gtk.main_quit)

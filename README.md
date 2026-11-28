@@ -1,14 +1,47 @@
-# FlowMint
+# ThinkFlow
 
-Lapisan desktop *liquid glass* merah-hitam untuk Linux Mint 22.1 Cinnamon, dirancang ringan untuk layar 1366×768 dan CPU dual-core (ThinkPad T440p).
+Lapisan desktop *liquid glass* merah-hitam dan rangkaian aplikasi sistem (*ThinkFlow Suite*) untuk seluruh distribusi berbasis **Debian / Ubuntu** (Debian Bookworm/Trixie, Ubuntu 24.04+, Linux Mint, Pop!_OS, Zorin OS, dan turunannya).
 
-## Komponen
-- **Shell Cinnamon (JS + CSS):** tema glass merah-hitam (dengan Blur Cinnamon Dual Kawase sebagai dependensi terpisah), top bar, dock, Start menu, Control Center, Launchpad, dan lock screen.
-- **Aplikasi Native (GTK3 + Python / PyGObject):** Task Manager, Settings, Files, Flow Store, Drivers, dan Update.
-- **Tiga Dunia Aplikasi:** Linux (`apt`/Flatpak), Windows (Wine, prefix per aplikasi), dan Android (Waydroid).
+## Arsitektur Paket (`.deb`)
 
-## Desktop Look
-Jalankan `bash desktop/install.sh` untuk menerapkan tema, wallpaper, panel/dock, tiga widget Conky, dan profil terminal FlowMint. Gunakan `flowmint-eco on|off` untuk menghemat efek desktop; `bash desktop/uninstall.sh` memulihkan setelan awal yang masih belum diubah pengguna. Installer membuat backup di `~/.config/flowmint/backups/` dan tidak memerlukan `sudo`.
+ThinkFlow dipaketkan secara modular agar dapat dipasang penuh di atas Cinnamon maupun hanya aplikasi/HUD-nya di lingkungan desktop lain (GNOME, XFCE, KDE, MATE):
+
+| Paket / Repo | Deskripsi |
+|---|---|
+| `thinkflow-shell` | Tema *liquid glass* gelap/terang, applet Start Menu, Control Center, ikon *Monochrome Line*, kursor, suara, dan lockscreen (untuk Cinnamon, opsional `thinkflow-install-cinnamon-minimal`). |
+| `thinkflow-hud` | Clock Hub panel atas, Conky HUD, Cava Audio Visualizer, ThinkFlow Lyrics, dan Mode Hemat (`thinkflow-eco`). |
+| `thinkflow-files` | Pengelola berkas GTK3 multi-tab & *dual-pane* dengan Grid/List/Miller Columns. |
+| `thinkflow-store` | Toko aplikasi terkurasi (APT, Flathub, Wine, APK). |
+| `thinkflow-taskmanager` | Pemantau proses, grafik CPU/RAM/Disk/Jaringan, layanan systemd, dan port jaringan. |
+| `thinkflow-settings` | Pusat pengaturan sistem GTK3 (otomatis kompatibel skema `org.cinnamon.*` dan fallback `org.gnome.*`) & manajemen daya. |
+| `thinkflow-drivers` | Detektor perangkat keras (`lspci`), firmware (`fwupd`), dan driver tambahan Debian/Ubuntu. |
+| `thinkflow-update` | Pembaru sistem APT + Flatpak beserta riwayat & pembersih cache. |
+| `thinkflow-runtime` | Lapisan kompatibilitas aplikasi Linux, Windows (Wine), dan Android (Waydroid + Weston). |
+| **`thinkflow-desktop-full`** | Meta-package untuk memasang seluruh komponen + `thinkflow-shell`. |
+| **`thinkflow-suite-only`** | Meta-package untuk memasang seluruh aplikasi & HUD di GNOME/XFCE/KDE tanpa memasang Cinnamon. |
+
+## Build `.deb` Lokal
+
+```bash
+./packaging/build-debs.sh all 1.0.0 ./dist
+```
+
+Atau bangun satu komponen saja:
+
+```bash
+./packaging/build-debs.sh thinkflow-files 1.0.0 ./dist
+```
+
+## Sinkronisasi Multi-Repo GitHub (`@jaiz-lana`)
+
+```bash
+# Sinkronkan cabang main ke repo induk (thinkflow-iso) dan 9 repo komponen
+./sync-repos.sh
+
+# Sinkronkan + buat & push tag rilis (otomatis memicu build .deb di GitHub Releases)
+./sync-repos.sh --tag v1.0.0
+```
 
 ## Lisensi
-Kode sumber FlowMint berlisensi **GPL-3.0-or-later**. Lihat berkas [LICENSE](LICENSE).
+
+Kode sumber ThinkFlow berlisensi **GPL-3.0-or-later**. Lihat berkas [LICENSE](LICENSE).

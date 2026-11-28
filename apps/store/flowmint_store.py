@@ -891,7 +891,7 @@ def run_gui() -> int:
 
     class FlowStoreWindow(Gtk.Window):
         def __init__(self):
-            super().__init__(title="FlowMint Store")
+            super().__init__(title="ThinkFlow Store")
             self.get_style_context().add_class("fs-win")
             self.set_default_size(1060, 680)
             self.set_position(Gtk.WindowPosition.CENTER)
@@ -914,7 +914,7 @@ def run_gui() -> int:
             hb = Gtk.HeaderBar()
             hb.get_style_context().add_class("fs-header")
             hb.set_show_close_button(True)
-            hb.set_title("FlowMint Store")
+            hb.set_title("ThinkFlow Store")
 
             search_box = Gtk.Box(spacing=6)
             self._search = Gtk.SearchEntry()

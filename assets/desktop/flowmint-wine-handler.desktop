@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 [Desktop Entry]
 Type=Application
-Name=FlowMint Windows (Wine)
+Name=ThinkFlow Windows (Wine)
 Comment=Jalankan file .exe / .msi dalam prefix Wine terpisah per aplikasi
 Exec=flowmint-wine %f
 Icon=application-x-ms-dos-executable

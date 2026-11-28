@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 [Desktop Entry]
 Type=Application
-Name=FlowMint Update
+Name=ThinkFlow Update
 Comment=Cek dan pasang pembaruan sistem secara manual tanpa telemetry
 Exec=flowmint-update
 Icon=system-software-update

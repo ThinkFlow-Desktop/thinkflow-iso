@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 [Desktop Entry]
 Type=Application
-Name=FlowMint Android APK Installer
+Name=ThinkFlow Android APK Installer
 Comment=Pasang file .apk ke Waydroid
 Exec=flowmint-android install %f
 Icon=application-vnd.android.package-archive

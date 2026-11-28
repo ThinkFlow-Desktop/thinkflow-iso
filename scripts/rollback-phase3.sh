@@ -15,7 +15,12 @@ rm -f "${HOME}/.local/bin/flowmint-taskmanager" \
       "${HOME}/.local/share/dbus-1/services/org.freedesktop.FileManager1.service"
 
 if command -v xdg-mime >/dev/null 2>&1; then
-    xdg-mime default nemo.desktop inode/directory || true
+    for fm_desktop in nemo.desktop org.gnome.Nautilus.desktop thunar.desktop org.kde.dolphin.desktop pcmanfm.desktop; do
+        if [ -f "/usr/share/applications/${fm_desktop}" ]; then
+            xdg-mime default "${fm_desktop}" inode/directory || true
+            break
+        fi
+    done
 fi
 
 python3 - <<'PY'

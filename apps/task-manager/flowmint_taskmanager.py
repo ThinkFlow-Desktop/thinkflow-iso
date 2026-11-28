@@ -686,7 +686,7 @@ def run_gui() -> int:
 
     class Win11TaskManager(Gtk.Window):
         def __init__(self):
-            super().__init__(title="FlowMint Task Manager")
+            super().__init__(title="ThinkFlow Task Manager")
             self.get_style_context().add_class("tm-win")
             self.set_default_size(1100, 700)
             self.set_position(Gtk.WindowPosition.CENTER)
@@ -717,7 +717,7 @@ def run_gui() -> int:
             hb = Gtk.HeaderBar()
             hb.get_style_context().add_class("tm-header")
             hb.set_show_close_button(True)
-            hb.set_title("FlowMint Task Manager")
+            hb.set_title("ThinkFlow Task Manager")
 
             self._search = Gtk.SearchEntry()
             self._search.get_style_context().add_class("tm-search")

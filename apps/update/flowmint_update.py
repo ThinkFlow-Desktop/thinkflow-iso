@@ -287,7 +287,7 @@ def run_gui() -> int:
 
     class UpdateWindow(Gtk.Window):
         def __init__(self):
-            super().__init__(title="FlowMint Update")
+            super().__init__(title="ThinkFlow Update")
             self.set_default_size(920, 570)
             self.set_position(Gtk.WindowPosition.CENTER)
             self.set_icon_name("system-software-update")
@@ -297,7 +297,7 @@ def run_gui() -> int:
 
             hb = Gtk.HeaderBar()
             hb.set_show_close_button(True)
-            hb.set_title("FlowMint Update")
+            hb.set_title("ThinkFlow Update")
             hb.set_subtitle("Mandiri • Tanpa Telemetry • 0 MB RAM Idle")
 
             self._refresh_btn = Gtk.Button(label="Segarkan Cache")

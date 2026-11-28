@@ -24,3 +24,4 @@ assets/private/
 *.sqlite-wal
 *.sqlite-shm
 *.log
+dist/
