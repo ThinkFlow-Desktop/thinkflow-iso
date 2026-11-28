@@ -19,6 +19,7 @@
 }
 
 .fm-menu-root {
+    height: 480px;
     min-height: 465px;
     max-height: 495px;
     padding: 0;
@@ -116,6 +117,7 @@
 
 .fm-categories-scroll {
     width: 158px;
+    height: 404px;
 }
 
 .fm-categories-box {
@@ -144,6 +146,7 @@
 
 .fm-apps-scroll {
     width: 276px;
+    height: 404px;
 }
 
 .fm-apps-box {

@@ -11,7 +11,29 @@ const Pango = imports.gi.Pango;
 const PopupMenu = imports.ui.popupMenu;
 const Slider = imports.ui.slider;
 const St = imports.gi.St;
+const Tweener = imports.ui.tweener;
 const Util = imports.misc.util;
+
+function stabilizePopupMenu(menu) {
+    if (!menu || menu._fmStabilized) return;
+    menu._fmStabilized = true;
+    const origOpen = menu.open.bind(menu);
+    const origClose = menu.close.bind(menu);
+    menu.open = () => {
+        Tweener.removeTweens(menu.actor);
+        menu.animating = false;
+        menu.actor.opacity = 255;
+        menu.actor.set_size(-1, -1);
+        origOpen(false);
+    };
+    menu.close = () => {
+        Tweener.removeTweens(menu.actor);
+        menu.animating = false;
+        menu.actor.opacity = 255;
+        menu.actor.set_size(-1, -1);
+        origClose(false);
+    };
+}
 
 const BLUR_UUID = "BlurCinnamon@klangman";
 const POWER_DBUS_BASE = [
@@ -91,9 +113,12 @@ class FlowMintControlCenter extends Applet.IconApplet {
 
         this.menuManager = new PopupMenu.PopupMenuManager(this);
         this.menu = new Applet.AppletPopupMenu(this, orientation);
+        stabilizePopupMenu(this.menu);
         this.menu.setCustomStyleClass("fm-cc-shell");
         this.menu.box.set_style_class_name("fm-cc-box");
         this.menuManager.addMenu(this.menu);
+        this._wsButtons = [];
+        this._lastRefreshMs = 0;
 
         const home = GLib.get_home_dir();
         this._modeBin = `${home}/.local/bin/flowmint-mode`;
@@ -689,11 +714,16 @@ class FlowMintControlCenter extends Applet.IconApplet {
 
     /* ---------- Fast State Refresh (Sysfs + Gio.Settings + Async) ---------- */
     _refreshState() {
-        this._refreshBatteryFast();
-        this._refreshBrightnessFast();
         this._refreshThemeAndSaver();
         this._refreshNightAndDnd();
         this._refreshWorkspaces();
+        const nowMs = Date.now();
+        if (nowMs - this._lastRefreshMs < 1500) {
+            return;
+        }
+        this._lastRefreshMs = nowMs;
+        this._refreshBatteryFast();
+        this._refreshBrightnessFast();
         this._refreshWifi();
         this._refreshBluetooth();
         this._refreshVolume();
@@ -827,9 +857,21 @@ class FlowMintControlCenter extends Applet.IconApplet {
     }
 
     _refreshWorkspaces() {
-        this._wsRow.destroy_all_children();
         const count = Math.max(1, global.screen.n_workspaces);
         const activeIdx = global.screen.get_active_workspace_index();
+        if (this._wsButtons.length === count) {
+            for (let i = 0; i < count; i++) {
+                if (i === activeIdx) {
+                    this._wsButtons[i].add_style_class_name("fm-cc-ws-active");
+                } else {
+                    this._wsButtons[i].remove_style_class_name("fm-cc-ws-active");
+                }
+            }
+            return;
+        }
+
+        this._wsRow.destroy_all_children();
+        this._wsButtons = [];
         const expoW = 54;
         const gap = 5;
         const rowW = 310;
@@ -850,6 +892,7 @@ class FlowMintControlCenter extends Applet.IconApplet {
                 if (ws) ws.activate(global.get_current_time());
                 this._refreshWorkspaces();
             });
+            this._wsButtons.push(wsBtn);
             this._wsRow.add(wsBtn);
         }
 

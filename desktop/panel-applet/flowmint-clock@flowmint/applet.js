@@ -11,7 +11,29 @@ const NotificationDestroyedReason = imports.ui.messageTray.NotificationDestroyed
 const PopupMenu = imports.ui.popupMenu;
 const Settings = imports.ui.settings;
 const St = imports.gi.St;
+const Tweener = imports.ui.tweener;
 const Util = imports.misc.util;
+
+function stabilizePopupMenu(menu) {
+    if (!menu || menu._fmStabilized) return;
+    menu._fmStabilized = true;
+    const origOpen = menu.open.bind(menu);
+    const origClose = menu.close.bind(menu);
+    menu.open = () => {
+        Tweener.removeTweens(menu.actor);
+        menu.animating = false;
+        menu.actor.opacity = 255;
+        menu.actor.set_size(-1, -1);
+        origOpen(false);
+    };
+    menu.close = () => {
+        Tweener.removeTweens(menu.actor);
+        menu.animating = false;
+        menu.actor.opacity = 255;
+        menu.actor.set_size(-1, -1);
+        origClose(false);
+    };
+}
 
 let UPowerGlib = null;
 try {
@@ -232,18 +254,31 @@ class FlowMintClockHubApplet extends Applet.Applet {
 
         this.menuManager = new PopupMenu.PopupMenuManager(this);
         this.menu = new Applet.AppletPopupMenu(this, orientation);
+        stabilizePopupMenu(this.menu);
         this.menu.actor.add_style_class_name("fm-hub-shell");
         if (this.menu.box) {
             this.menu.box.add_style_class_name("fm-hub-box");
         }
         this.menuManager.addMenu(this.menu);
+        this._lastEdsFetchMs = 0;
+        this._lastEdsKey = "";
+        this._ecoActive = null;
         this.menu.connect("open-state-changed", (_menu, isOpen) => {
             if (isOpen) {
                 this._applyEcoPopupStyle();
                 this._updateClockText();
-                this._animateActorIn(this._popupRoot, 0);
+                if (this._popupRoot) {
+                    this._popupRoot.opacity = 255;
+                    this._popupRoot.translation_x = 0;
+                    this._popupRoot.scale_x = 1.0;
+                    this._popupRoot.scale_y = 1.0;
+                }
                 if (this._activePage === "calendar") {
-                    this._fetchSystemCalendarEvents();
+                    let nowMs = Date.now();
+                    if (nowMs - this._lastEdsFetchMs > 30000) {
+                        this._lastEdsFetchMs = nowMs;
+                        this._fetchSystemCalendarEvents();
+                    }
                 } else if (this._activePage === "notifications") {
                     this._refreshNotificationTimestamps();
                 }
@@ -280,7 +315,7 @@ class FlowMintClockHubApplet extends Applet.Applet {
             icon_type: St.IconType.SYMBOLIC,
             icon_size: 14
         }));
-        this._powerBtn.connect("button-release-event", (_a, event) => {
+        this._powerBtn.connect("button-press-event", (_a, event) => {
             if (event.get_button() !== 1) {
                 return Clutter.EVENT_PROPAGATE;
             }
@@ -320,7 +355,7 @@ class FlowMintClockHubApplet extends Applet.Applet {
         clockBox.add_actor(this._timeLabel);
         clockBox.add_actor(this._dateLabel);
         this._clockBtn.add_actor(clockBox);
-        this._clockBtn.connect("button-release-event", (_a, event) => {
+        this._clockBtn.connect("button-press-event", (_a, event) => {
             if (event.get_button() !== 1) {
                 return Clutter.EVENT_PROPAGATE;
             }
@@ -351,7 +386,7 @@ class FlowMintClockHubApplet extends Applet.Applet {
         });
         notifBox.add_actor(this._notifBadge);
         this._notifBtn.add_actor(notifBox);
-        this._notifBtn.connect("button-release-event", (_a, event) => {
+        this._notifBtn.connect("button-press-event", (_a, event) => {
             if (event.get_button() !== 1) {
                 return Clutter.EVENT_PROPAGATE;
             }
@@ -367,6 +402,7 @@ class FlowMintClockHubApplet extends Applet.Applet {
         // Manager terpisah agar hover dari popup kalender ke ikon daya tidak otomatis membuka menu daya
         this._powerMenuManager = new PopupMenu.PopupMenuManager(this);
         this._powerMenu = new PopupMenu.PopupMenu(this._powerBtn, 0.0, this.orientation);
+        stabilizePopupMenu(this._powerMenu);
         this._powerMenu.actor.add_style_class_name("fm-hub-shell");
         if (this._powerMenu.box) {
             this._powerMenu.box.add_style_class_name("fm-hub-box");
@@ -523,17 +559,24 @@ class FlowMintClockHubApplet extends Applet.Applet {
 
     _initEcoMonitor() {
         let ecoPath = GLib.get_home_dir() + "/.config/flowmint/eco-state.json";
+        this._ecoActive = GLib.file_test(ecoPath, GLib.FileTest.EXISTS);
         try {
             let f = Gio.File.new_for_path(ecoPath);
             this._ecoMonitor = f.monitor_file(Gio.FileMonitorFlags.NONE, null);
-            this._ecoMonId = this._ecoMonitor.connect("changed", () => this._applyEcoPopupStyle());
+            this._ecoMonId = this._ecoMonitor.connect("changed", () => {
+                this._ecoActive = GLib.file_test(ecoPath, GLib.FileTest.EXISTS);
+                this._applyEcoPopupStyle();
+            });
         } catch (e) {
             this._ecoMonitor = null;
         }
     }
 
     _isEcoActive() {
-        return GLib.file_test(GLib.get_home_dir() + "/.config/flowmint/eco-state.json", GLib.FileTest.EXISTS);
+        if (this._ecoActive === null) {
+            this._ecoActive = GLib.file_test(GLib.get_home_dir() + "/.config/flowmint/eco-state.json", GLib.FileTest.EXISTS);
+        }
+        return this._ecoActive;
     }
 
     _applyEcoPopupStyle() {
@@ -602,7 +645,9 @@ class FlowMintClockHubApplet extends Applet.Applet {
             }
             return;
         }
-        this._switchPage(target, false);
+        if (this._activePage !== target || (this._agendaCreatePage && this._agendaCreatePage.visible)) {
+            this._switchPage(target, false);
+        }
         this.menu.open();
     }
 
@@ -1350,11 +1395,15 @@ class FlowMintClockHubApplet extends Applet.Applet {
                             byDay[key].push(summary);
                             total++;
                         }
-                        this._edsEventsByDay = byDay;
-                        if (this._agendaStatusLabel) {
-                            this._agendaStatusLabel.set_text(total > 0 ? `${total} acara` : "Tak ada acara");
+                        let edsKey = JSON.stringify(byDay);
+                        if (edsKey !== this._lastEdsKey) {
+                            this._lastEdsKey = edsKey;
+                            this._edsEventsByDay = byDay;
+                            if (this._agendaStatusLabel) {
+                                this._agendaStatusLabel.set_text(total > 0 ? `${total} acara` : "Tak ada acara");
+                            }
+                            this._renderAgenda14Days();
                         }
-                        this._renderAgenda14Days();
                     } catch (e) {
                         // CalendarServer tidak aktif / tanpa acara
                     }

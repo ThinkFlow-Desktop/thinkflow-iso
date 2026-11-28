@@ -14,9 +14,32 @@ const Pango = imports.gi.Pango;
 const PopupMenu = imports.ui.popupMenu;
 const Settings = imports.ui.settings;
 const St = imports.gi.St;
+const Tweener = imports.ui.tweener;
 const Util = imports.misc.util;
 
 const appsys = Cinnamon.AppSystem.get_default();
+const VIEWPORT_BATCH = 10;
+
+function stabilizePopupMenu(menu) {
+    if (!menu || menu._fmStabilized) return;
+    menu._fmStabilized = true;
+    const origOpen = menu.open.bind(menu);
+    const origClose = menu.close.bind(menu);
+    menu.open = () => {
+        Tweener.removeTweens(menu.actor);
+        menu.animating = false;
+        menu.actor.opacity = 255;
+        menu.actor.set_size(-1, -1);
+        origOpen(false);
+    };
+    menu.close = () => {
+        Tweener.removeTweens(menu.actor);
+        menu.animating = false;
+        menu.actor.opacity = 255;
+        menu.actor.set_size(-1, -1);
+        origClose(false);
+    };
+}
 
 class FlowMintMenuApplet extends Applet.TextIconApplet {
     constructor(metadata, orientation, panelHeight, instanceId) {
@@ -40,6 +63,7 @@ class FlowMintMenuApplet extends Applet.TextIconApplet {
 
         this.menuManager = new PopupMenu.PopupMenuManager(this);
         this.menu = new Applet.AppletPopupMenu(this, orientation);
+        stabilizePopupMenu(this.menu);
         this.menu.setCustomStyleClass("fm-popup-shell");
         this.menu.box.set_style_class_name("fm-popup-box");
         this.menuManager.addMenu(this.menu);
@@ -47,6 +71,7 @@ class FlowMintMenuApplet extends Applet.TextIconApplet {
         this._allApps = [];
         this._appRecords = [];
         this._appRecordById = new Map();
+        this._currentTargetRecords = [];
         this._orderDirty = false;
         this._batchIdleId = 0;
         this._searchTimeoutId = 0;
@@ -73,8 +98,22 @@ class FlowMintMenuApplet extends Applet.TextIconApplet {
                 if (hadQuery) {
                     this._searchEntry.set_text("");
                     this._renderCategory(this._activeCategory);
+                } else {
+                    this._scheduleRemainingApps();
                 }
                 global.stage.set_key_focus(this._searchEntry);
+            } else {
+                if (this._batchIdleId) {
+                    GLib.source_remove(this._batchIdleId);
+                    this._batchIdleId = 0;
+                }
+                if (this._searchTimeoutId) {
+                    GLib.source_remove(this._searchTimeoutId);
+                    this._searchTimeoutId = 0;
+                }
+                this._collapseToViewportBatch();
+                const adj = this._appScroll ? this._appScroll.get_vscroll_bar().get_adjustment() : null;
+                if (adj) adj.set_value(0);
             }
         });
     }
@@ -594,30 +633,52 @@ class FlowMintMenuApplet extends Applet.TextIconApplet {
             }
         }
 
-        const INITIAL_BATCH = 12;
-        const firstCount = Math.min(INITIAL_BATCH, targetRecords.length);
+        const firstCount = Math.min(VIEWPORT_BATCH, targetRecords.length);
         for (let i = 0; i < firstCount; i++) {
             targetRecords[i].actor.visible = true;
         }
         for (let i = firstCount; i < targetRecords.length; i++) {
             targetRecords[i].actor.visible = false;
         }
+        this._currentTargetRecords = targetRecords;
 
-        if (targetRecords.length > INITIAL_BATCH) {
-            let nextIdx = INITIAL_BATCH;
-            this._batchIdleId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
-                const end = Math.min(nextIdx + 24, targetRecords.length);
-                for (let i = nextIdx; i < end; i++) {
-                    targetRecords[i].actor.visible = true;
-                }
-                nextIdx = end;
-                if (nextIdx >= targetRecords.length) {
-                    this._batchIdleId = 0;
-                    return GLib.SOURCE_REMOVE;
-                }
-                return GLib.SOURCE_CONTINUE;
-            });
+        if (this.menu.isOpen) {
+            this._scheduleRemainingApps();
         }
+    }
+
+    _collapseToViewportBatch() {
+        for (let i = VIEWPORT_BATCH; i < this._currentTargetRecords.length; i++) {
+            this._currentTargetRecords[i].actor.visible = false;
+        }
+    }
+
+    _scheduleRemainingApps() {
+        if (this._batchIdleId) {
+            GLib.source_remove(this._batchIdleId);
+            this._batchIdleId = 0;
+        }
+        const recs = this._currentTargetRecords;
+        if (!this.menu.isOpen || recs.length <= VIEWPORT_BATCH) {
+            return;
+        }
+        let nextIdx = VIEWPORT_BATCH;
+        this._batchIdleId = GLib.timeout_add(GLib.PRIORITY_DEFAULT_IDLE, 160, () => {
+            if (!this.menu.isOpen) {
+                this._batchIdleId = 0;
+                return GLib.SOURCE_REMOVE;
+            }
+            const end = Math.min(nextIdx + 24, recs.length);
+            for (let i = nextIdx; i < end; i++) {
+                recs[i].actor.visible = true;
+            }
+            nextIdx = end;
+            if (nextIdx >= recs.length) {
+                this._batchIdleId = 0;
+                return GLib.SOURCE_REMOVE;
+            }
+            return GLib.SOURCE_CONTINUE;
+        });
     }
 
     _renderRecentFiles() {
