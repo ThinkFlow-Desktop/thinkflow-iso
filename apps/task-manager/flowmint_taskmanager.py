@@ -7,6 +7,7 @@ import json
 import os
 import pathlib
 import platform
+import pwd
 import re
 import shlex
 import shutil
@@ -111,61 +112,122 @@ def read_uptime_text() -> str:
     return f"{days}:{hrs:02d}:{mins:02d}:{s:02d}"
 
 
-def list_processes() -> list[tuple[int, str, float, float, str, str, str]]:
-    """Return list of (pid, name, cpu_pct, rss_mib, state, user, cmdline)."""
-    res = subprocess.run(
-        ["ps", "-eo", "pid=,comm=,%cpu=,rss=,stat=,user=,args=", "--sort=-%cpu"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    rows = []
-    for line in res.stdout.splitlines():
-        parts = line.strip().split(None, 6)
-        if len(parts) < 6:
-            continue
+_CLK_TCK = os.sysconf("SC_CLK_TCK") or 100
+_PAGE_MIB = (os.sysconf("SC_PAGE_SIZE") or 4096) / 1048576.0
+_MAX_CPU_PCT = 100.0 * (os.cpu_count() or 1)
+_PROC_PREV_SAMPLES: dict[int, tuple[int, int]] = {}  # pid -> (starttime, ticks)
+_PROC_PREV_TIME: float = 0.0
+_PROC_CMD_CACHE: dict[tuple[int, int], str] = {}
+_UID_NAME_CACHE: dict[int, str] = {}
+
+
+def _uid_to_name(uid: int) -> str:
+    name = _UID_NAME_CACHE.get(uid)
+    if name is None:
         try:
-            pid = int(parts[0])
-            name = parts[1]
-            cpu = float(parts[2].replace(",", "."))
-            rss_mib = round(int(parts[3]) / 1024.0, 1)
-            stat = parts[4]
-            user = parts[5]
-            args = parts[6] if len(parts) > 6 else name
-            rows.append((pid, name, cpu, rss_mib, stat, user, args))
-        except ValueError:
-            continue
-    return rows
+            name = pwd.getpwuid(uid).pw_name
+        except KeyError:
+            name = str(uid)
+        _UID_NAME_CACHE[uid] = name
+    return name
 
 
 def list_process_records() -> list[dict]:
-    """Return rich process dicts including ppid and nice for tree/governor views."""
-    res = subprocess.run(
-        ["ps", "-eo", "pid=,ppid=,comm=,%cpu=,rss=,stat=,ni=,user=,args=", "--sort=-%cpu"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    """Return rich process dicts directly from /proc with delta CPU% (no ps subprocess)."""
+    global _PROC_PREV_TIME
+    now = time.monotonic()
+    dt = now - _PROC_PREV_TIME if _PROC_PREV_TIME > 0 else 0.0
+    _PROC_PREV_TIME = now
+
     items: list[dict] = []
-    for line in res.stdout.splitlines():
-        parts = line.strip().split(None, 8)
-        if len(parts) < 8:
+    seen_keys: set[tuple[int, int]] = set()
+    new_samples: dict[int, tuple[int, int]] = {}
+
+    try:
+        entries = list(os.scandir("/proc"))
+    except OSError:
+        return items
+
+    for entry in entries:
+        if not entry.name.isdigit():
             continue
+        pid = int(entry.name)
+        pdir = f"/proc/{pid}"
         try:
-            items.append({
-                "pid": int(parts[0]),
-                "ppid": int(parts[1]),
-                "name": parts[2],
-                "cpu": float(parts[3].replace(",", ".")),
-                "rss_mib": round(int(parts[4]) / 1024.0, 1),
-                "stat": parts[5],
-                "nice": int(parts[6]) if parts[6].lstrip("-").isdigit() else 0,
-                "user": parts[7],
-                "args": parts[8] if len(parts) > 8 else parts[2],
-            })
-        except ValueError:
+            st_info = os.stat(pdir)
+            with open(f"{pdir}/stat", encoding="utf-8", errors="replace") as fh:
+                stat_txt = fh.read()
+        except OSError:
             continue
+
+        lp = stat_txt.find("(")
+        rp = stat_txt.rfind(")")
+        if lp < 0 or rp <= lp:
+            continue
+        comm = stat_txt[lp + 1 : rp]
+        rest = stat_txt[rp + 2 :].split()
+        if len(rest) < 22:
+            continue
+
+        try:
+            stat_ch = rest[0]
+            ppid = int(rest[1])
+            utime = int(rest[11])
+            stime = int(rest[12])
+            nice = int(rest[16])
+            starttime = int(rest[19])
+            rss_pages = int(rest[21])
+        except (ValueError, IndexError):
+            continue
+
+        total_ticks = utime + stime
+        new_samples[pid] = (starttime, total_ticks)
+        prev = _PROC_PREV_SAMPLES.get(pid)
+        if prev is not None and prev[0] == starttime and dt > 0.05:
+            delta_ticks = max(0, total_ticks - prev[1])
+            cpu = min(_MAX_CPU_PCT, round((delta_ticks / _CLK_TCK) / dt * 100.0, 1))
+        else:
+            cpu = 0.0
+
+        cache_key = (pid, starttime)
+        seen_keys.add(cache_key)
+        args = _PROC_CMD_CACHE.get(cache_key)
+        if args is None:
+            try:
+                with open(f"{pdir}/cmdline", "rb") as cfh:
+                    raw_cmd = cfh.read().replace(b"\x00", b" ").decode("utf-8", errors="replace").strip()
+                args = raw_cmd or comm
+            except OSError:
+                args = comm
+            _PROC_CMD_CACHE[cache_key] = args
+
+        items.append({
+            "pid": pid,
+            "ppid": ppid,
+            "name": comm,
+            "cpu": cpu,
+            "rss_mib": round(rss_pages * _PAGE_MIB, 1),
+            "stat": stat_ch,
+            "nice": nice,
+            "user": _uid_to_name(st_info.st_uid),
+            "args": args,
+        })
+
+    _PROC_PREV_SAMPLES.clear()
+    _PROC_PREV_SAMPLES.update(new_samples)
+    for k in [k for k in _PROC_CMD_CACHE if k not in seen_keys]:
+        del _PROC_CMD_CACHE[k]
+
+    items.sort(key=lambda r: r["cpu"], reverse=True)
     return items
+
+
+def list_processes() -> list[tuple[int, str, float, float, str, str, str]]:
+    """Return list of (pid, name, cpu_pct, rss_mib, state, user, cmdline)."""
+    return [
+        (r["pid"], r["name"], r["cpu"], r["rss_mib"], r["stat"], r["user"], r["args"])
+        for r in list_process_records()
+    ]
 
 
 def build_process_tree_rows(records: list[dict]) -> list[tuple[int, str, float, float, str, str, str]]:
@@ -826,6 +888,17 @@ def run_gui() -> int:
                 self._refresh_ports()
             elif page_id == "governor":
                 self._refresh_governor()
+            elif page_id == "processes" and hasattr(self, "_last_rows"):
+                self._sync_proc_store(self._last_rows)
+            elif page_id == "history" and hasattr(self, "_last_rows"):
+                self._refresh_history(self._last_rows)
+            elif page_id == "users" and hasattr(self, "_last_rows"):
+                self._refresh_users(self._last_rows)
+            elif page_id == "performance":
+                for mg in self._mini_graphs.values():
+                    mg.queue_draw()
+                self._main_graph.queue_draw()
+                self._update_perf_stats_text()
 
         def _build_processes_page(self) -> Gtk.Box:
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
@@ -1496,6 +1569,7 @@ def run_gui() -> int:
             ]
             self._last_proc_count = len(rows)
             self._last_cpu_pct = cpu_pct
+            self._last_rows = rows
             if records:
                 top_cpu = max(records, key=lambda r: r["cpu"])
                 top_ram = max(records, key=lambda r: r["rss_mib"])
@@ -1504,32 +1578,26 @@ def run_gui() -> int:
             else:
                 self._hist_cpu_top.append("")
                 self._hist_ram_top.append("")
-            self._refresh_history(rows)
-            self._refresh_users(rows)
+
+            visible_page = self._stack.get_visible_child_name()
             if self._policies:
                 decs = evaluate_policies(records, self._policies, dry_run=self._gov_dry_run)
                 if decs:
                     self._gov_log.extend(decs)
                     self._gov_log = self._gov_log[-60:]
-                    if self._stack.get_visible_child_name() == "governor":
+                    if visible_page == "governor":
                         self._refresh_governor()
 
-            sel = self._proc_view.get_selection()
-            selected_pid = None
-            model, tree_iter = sel.get_selected()
-            if tree_iter is not None:
-                selected_pid = model[tree_iter][0]
-            self._proc_store.clear()
-            for r in rows:
-                self._proc_store.append(list(r))
-            if selected_pid is not None:
-                for i, r in enumerate(self._proc_sort):
-                    if r[0] == selected_pid:
-                        sel.select_path(Gtk.TreePath(i))
-                        break
+            if visible_page == "processes":
+                self._sync_proc_store(rows)
+            elif visible_page == "history":
+                self._refresh_history(rows)
+            elif visible_page == "users":
+                self._refresh_users(rows)
 
             # Summary KPI cards & mini cards
             temp = read_cpu_temperature()
+            self._last_temp = temp
             temp_s = f"  •  {temp:.0f}°C" if temp is not None else ""
             self._sum_cpu.set_markup(f"<span size='large' weight='bold'>{cpu_pct:.1f}%</span>")
             self._sum_ram.set_markup(
@@ -1538,18 +1606,55 @@ def run_gui() -> int:
             )
             self._sum_cnt.set_markup(f"<span size='large' weight='bold'>{len(rows)}</span> <span alpha='75%'>{temp_s}</span>")
 
-            self._card_sub["cpu"].set_text(f"{cpu_pct:.0f}%  •  {os.cpu_count() or 1} thread")
-            self._card_sub["ram"].set_text(
-                f"{mem['mem_used_mib']/1024:.1f}/{mem['mem_total_mib']/1024:.1f} GiB ({mem['mem_pct']:.0f}%)"
-            )
-            self._card_sub["disk"].set_text(f"{self._disk_r_kbs + self._disk_w_kbs:.0f} KB/s")
-            self._card_sub["net"].set_text(f"{self._net_rx_kbs + self._net_tx_kbs:.0f} KB/s")
-
-            for mg in self._mini_graphs.values():
-                mg.queue_draw()
-            self._main_graph.queue_draw()
-            self._update_perf_stats_text()
+            if visible_page == "performance":
+                self._card_sub["cpu"].set_text(f"{cpu_pct:.0f}%  •  {os.cpu_count() or 1} thread")
+                self._card_sub["ram"].set_text(
+                    f"{mem['mem_used_mib']/1024:.1f}/{mem['mem_total_mib']/1024:.1f} GiB ({mem['mem_pct']:.0f}%)"
+                )
+                self._card_sub["disk"].set_text(f"{self._disk_r_kbs + self._disk_w_kbs:.0f} KB/s")
+                self._card_sub["net"].set_text(f"{self._net_rx_kbs + self._net_tx_kbs:.0f} KB/s")
+                for mg in self._mini_graphs.values():
+                    mg.queue_draw()
+                self._main_graph.queue_draw()
+                self._update_perf_stats_text()
             return True
+
+        def _sync_proc_store(self, rows: list[tuple[int, str, float, float, str, str, str]]) -> None:
+            sel = self._proc_view.get_selection()
+            selected_pid = None
+            model, tree_iter = sel.get_selected()
+            if tree_iter is not None:
+                selected_pid = model[tree_iter][0]
+
+            if self._tree_mode:
+                self._proc_store.clear()
+                for r in rows:
+                    self._proc_store.append(list(r))
+            else:
+                row_by_pid = {r[0]: r for r in rows}
+                existing_pids: set[int] = set()
+                it = self._proc_store.get_iter_first()
+                while it is not None:
+                    pid = self._proc_store.get_value(it, 0)
+                    new_r = row_by_pid.get(pid)
+                    if new_r is None:
+                        if not self._proc_store.remove(it):
+                            it = None
+                        continue
+                    existing_pids.add(pid)
+                    for col_idx, val in enumerate(new_r):
+                        if self._proc_store.get_value(it, col_idx) != val:
+                            self._proc_store.set_value(it, col_idx, val)
+                    it = self._proc_store.iter_next(it)
+                for r in rows:
+                    if r[0] not in existing_pids:
+                        self._proc_store.append(list(r))
+
+            if selected_pid is not None:
+                for i, r in enumerate(self._proc_sort):
+                    if r[0] == selected_pid:
+                        sel.select_path(Gtk.TreePath(i))
+                        break
 
         def _update_perf_stats_text(self):
             mem = getattr(self, "_last_mem", read_memory_info())
@@ -1557,7 +1662,9 @@ def run_gui() -> int:
             proc_cnt = getattr(self, "_last_proc_count", 0)
             l1, l5, l15 = os.getloadavg()
             if self._active_perf == "cpu":
-                temp = read_cpu_temperature()
+                temp = getattr(self, "_last_temp", None)
+                if temp is None:
+                    temp = read_cpu_temperature()
                 temp_txt = f"     <b>Suhu:</b> {temp:.0f}°C" if temp is not None else ""
                 self._perf_stats.set_markup(
                     f"<b>Utilisasi:</b> {cpu_pct:.1f}%     <b>Proses:</b> {proc_cnt}     "

@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 from typing import Any
 
 PROFILES = ("full", "balance", "super_eco")
@@ -475,6 +476,67 @@ def normalize_app_name(comm: str) -> str:
     return clean.replace("-", " ").replace("_", " ").title() if clean.islower() else clean
 
 
+_POWER_CLK_TCK = os.sysconf("SC_CLK_TCK") or 100
+_POWER_PAGE_MIB = (os.sysconf("SC_PAGE_SIZE") or 4096) / 1048576.0
+_POWER_MAX_CPU = 100.0 * (os.cpu_count() or 1)
+_POWER_PROC_PREV: dict[int, tuple[int, int]] = {}
+_POWER_PROC_TIME: float = 0.0
+
+
+def _read_proc_power_rows() -> list[tuple[int, str, float, float]]:
+    """Read (pid, comm, cpu_pct, rss_mib) directly from /proc with delta CPU%."""
+    global _POWER_PROC_TIME
+    now = time.monotonic()
+    dt = now - _POWER_PROC_TIME if _POWER_PROC_TIME > 0 else 0.0
+    _POWER_PROC_TIME = now
+
+    rows: list[tuple[int, str, float, float]] = []
+    new_samples: dict[int, tuple[int, int]] = {}
+    try:
+        entries = list(os.scandir("/proc"))
+    except OSError:
+        return rows
+
+    for entry in entries:
+        if not entry.name.isdigit():
+            continue
+        pid = int(entry.name)
+        try:
+            with open(f"/proc/{pid}/stat", encoding="utf-8", errors="replace") as fh:
+                stat_txt = fh.read()
+        except OSError:
+            continue
+        lp = stat_txt.find("(")
+        rp = stat_txt.rfind(")")
+        if lp < 0 or rp <= lp:
+            continue
+        comm = stat_txt[lp + 1 : rp]
+        rest = stat_txt[rp + 2 :].split()
+        if len(rest) < 22:
+            continue
+        try:
+            utime = int(rest[11])
+            stime = int(rest[12])
+            starttime = int(rest[19])
+            rss_pages = int(rest[21])
+        except (ValueError, IndexError):
+            continue
+
+        total_ticks = utime + stime
+        new_samples[pid] = (starttime, total_ticks)
+        prev = _POWER_PROC_PREV.get(pid)
+        if prev is not None and prev[0] == starttime and dt > 0.05:
+            delta_ticks = max(0, total_ticks - prev[1])
+            cpu = min(_POWER_MAX_CPU, (delta_ticks / _POWER_CLK_TCK) / dt * 100.0)
+        else:
+            cpu = 0.0
+        rows.append((pid, comm, cpu, rss_pages * _POWER_PAGE_MIB))
+
+    _POWER_PROC_PREV.clear()
+    _POWER_PROC_PREV.update(new_samples)
+    return rows
+
+
 def aggregate_power_processes(
     total_power_w: float,
     raw_rows: list[tuple[int, str, float, float]] | None = None,
@@ -482,24 +544,7 @@ def aggregate_power_processes(
 ) -> list[dict[str, Any]]:
     """Aggregate running processes by application and compute CPU%-proportional Watt estimate."""
     if raw_rows is None:
-        res = subprocess.run(
-            ["ps", "-eo", "pid=,comm=,%cpu=,rss=", "--sort=-%cpu"],
-            capture_output=True, text=True, check=False,
-        )
-        raw_rows = []
-        for line in res.stdout.splitlines():
-            parts = line.strip().split(None, 3)
-            if len(parts) < 4:
-                continue
-            try:
-                raw_rows.append((
-                    int(parts[0]),
-                    parts[1],
-                    float(parts[2].replace(",", ".")),
-                    int(parts[3]) / 1024.0,
-                ))
-            except ValueError:
-                continue
+        raw_rows = _read_proc_power_rows()
 
     grouped: dict[str, dict[str, Any]] = {}
     total_cpu = 0.0

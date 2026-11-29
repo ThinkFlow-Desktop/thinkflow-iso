@@ -24,11 +24,12 @@ run_gs set org.cinnamon panels-autohide "['1:false', '2:false']"
 run_gs set org.cinnamon panel-zone-icon-sizes '[{"panelId": 1, "left": 0, "center": -1, "right": 0}, {"panelId": 2, "left": 16, "center": 16, "right": 16}]'
 run_gs set org.cinnamon panel-zone-symbolic-icon-sizes '[{"panelId": 1, "left": 20, "center": 12, "right": 16}, {"panelId": 2, "left": 15, "center": 15, "right": 15}]'
 run_gs set org.cinnamon desktop-effects true
+run_gs set org.cinnamon.muffin unredirect-fullscreen-windows true
 
-# Enable installed FlowMint Cinnamon extensions (BlurCinnamon, rounded corners, 5s notification, lyrics)
+# Enable installed FlowMint Cinnamon extensions (rounded corners, 5s notification, lyrics; BlurCinnamon optional)
 EXT_BASE="${HOME}/.local/share/cinnamon/extensions"
 EXT_LIST=()
-for uuid in "BlurCinnamon@klangman" "flowmint-corners@flowmint" "flowmint-notif@flowmint" "flowmint-lyrics@flowmint"; do
+for uuid in "flowmint-corners@flowmint" "flowmint-notif@flowmint" "flowmint-lyrics@flowmint"; do
     if [[ -d "${EXT_BASE}/${uuid}" ]]; then
         EXT_LIST+=("'${uuid}'")
     fi

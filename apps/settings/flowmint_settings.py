@@ -177,12 +177,27 @@ DEFAULT_APP_GROUPS = [
     ("Editor teks", ["text/plain"]),
 ]
 
-POWER_DBUS = ["gdbus", "call", "--session", "--dest", "org.cinnamon.SettingsDaemon.Power", "--object-path",
-              "/org/cinnamon/SettingsDaemon/Power", "--method"]
+def resolve_first_command(candidates: list[list[str]]) -> list[str] | None:
+    """Return the first command whose binary exists in PATH."""
+    for cmd in candidates:
+        if cmd and shutil.which(cmd[0]):
+            return cmd
+    return None
 
-# ----------------------------------------------------------------------------
-# Pure helpers (unit-tested)
-# ----------------------------------------------------------------------------
+
+def _brightness_backend() -> tuple[str, list[str]] | None:
+    """Return ('gdbus', base_cmd) for Cinnamon/GNOME Power, or ('brightnessctl', []) if installed."""
+    for bus_name, obj_path, iface in (
+        ("org.cinnamon.SettingsDaemon.Power", "/org/cinnamon/SettingsDaemon/Power", "org.cinnamon.SettingsDaemon.Power.Screen"),
+        ("org.gnome.SettingsDaemon.Power", "/org/gnome/SettingsDaemon/Power", "org.gnome.SettingsDaemon.Power.Screen"),
+    ):
+        base = ["gdbus", "call", "--session", "--dest", bus_name, "--object-path", obj_path, "--method"]
+        out = run_cmd(base + [f"{iface}.GetPercentage"], timeout=2)
+        if re.search(r"(\d+)", out):
+            return ("gdbus", base + [iface])
+    if shutil.which("brightnessctl"):
+        return ("brightnessctl", [])
+    return None
 
 
 def run_cmd(args: list[str], timeout: int = 4) -> str:
@@ -586,15 +601,39 @@ def run_gui(start_page: str | None = None) -> int:
             b.connect("clicked", cb)
             return b
 
+        def _tool_btn(self, label: str, candidates: list[list[str]]) -> Gtk.Button:
+            cmd = resolve_first_command(candidates)
+            b = Gtk.Button(label=label)
+            if cmd is None:
+                b.set_sensitive(False)
+                b.set_tooltip_text("Alat sistem tidak tersedia di lingkungan desktop ini")
+            else:
+                b.connect("clicked", lambda _w, c=cmd: spawn(c))
+            return b
+
         def _extra_system(self, page):
             card = self._new_section("system", page, "Kecerahan & Volume")
-            m = re.search(r"(\d+)", run_cmd(POWER_DBUS + ["org.cinnamon.SettingsDaemon.Power.Screen.GetPercentage"]))
-            if m:
-                sc = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 1, 100, 1)
-                sc.set_size_request(230, -1)
-                sc.set_value(int(m.group(1)))
-                sc.connect("value-changed", lambda s: spawn(POWER_DBUS + ["org.cinnamon.SettingsDaemon.Power.Screen.SetPercentage", str(int(s.get_value()))]))
-                self._add_row("system", card, "Kecerahan layar", "", sc, "brightness")
+            br_backend = _brightness_backend()
+            if br_backend is not None:
+                kind, data = br_backend
+                cur_pct = None
+                if kind == "gdbus":
+                    m = re.search(r"(\d+)", run_cmd(data[:-1] + [f"{data[-1]}.GetPercentage"], timeout=2))
+                    cur_pct = int(m.group(1)) if m else None
+                elif kind == "brightnessctl":
+                    cur_v = run_cmd(["brightnessctl", "get"], timeout=2)
+                    max_v = run_cmd(["brightnessctl", "max"], timeout=2)
+                    if cur_v.isdigit() and max_v.isdigit() and int(max_v) > 0:
+                        cur_pct = max(1, min(100, round(int(cur_v) * 100 / int(max_v))))
+                if cur_pct is not None:
+                    sc = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 1, 100, 1)
+                    sc.set_size_request(230, -1)
+                    sc.set_value(cur_pct)
+                    if kind == "gdbus":
+                        sc.connect("value-changed", lambda s, d=data: spawn(d[:-1] + [f"{d[-1]}.SetPercentage", str(int(s.get_value()))]))
+                    else:
+                        sc.connect("value-changed", lambda s: spawn(["brightnessctl", "set", f"{int(s.get_value())}%"]))
+                    self._add_row("system", card, "Kecerahan layar", "", sc, "brightness")
             vs = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 150, 1)
             vs.set_size_request(230, -1)
             vs.set_value(parse_pactl_volume(run_cmd(["pactl", "get-sink-volume", "@DEFAULT_SINK@"])))
@@ -779,9 +818,9 @@ def run_gui(start_page: str | None = None) -> int:
             cb.connect("changed", lambda c: spawn(["timedatectl", "set-timezone", c.get_active_id()]) if c.get_active_id() not in (None, tz_now) else None)
             self._add_row("time", card, "Zona waktu", "Perlu otorisasi administrator", cb, "timezone")
             card2 = self._new_section("time", page, "Bahasa & Keyboard")
-            self._add_row("time", card2, "Bahasa sistem", "Diubah lewat Linux Mint Languages", Gtk.Label(label=os.environ.get("LANG", "?")), "language locale")
-            self._add_row("time", card2, "Tata letak keyboard", "Tambah/ubah layout", self._btn("Buka", lambda _w: spawn(["cinnamon-settings", "keyboard"])), "layout keyboard")
-            self._add_row("time", card2, "Paket bahasa", "Pasang dukungan bahasa", self._btn("Buka", lambda _w: spawn(["mintlocale"])), "bahasa language")
+            self._add_row("time", card2, "Bahasa sistem", "Diubah lewat pengaturan bahasa sistem", Gtk.Label(label=os.environ.get("LANG", "?")), "language locale")
+            self._add_row("time", card2, "Tata letak keyboard", "Tambah/ubah layout", self._tool_btn("Buka", [["cinnamon-settings", "keyboard"], ["gnome-control-center", "keyboard"], ["xfce4-keyboard-settings"]]), "layout keyboard")
+            self._add_row("time", card2, "Paket bahasa", "Pasang dukungan bahasa", self._tool_btn("Buka", [["mintlocale"], ["gnome-control-center", "region"]]), "bahasa language")
 
         # ----- account -----
         def _extra_account(self, page):
@@ -789,7 +828,7 @@ def run_gui(start_page: str | None = None) -> int:
             self._add_row("account", card, GLib.get_real_name() or GLib.get_user_name(), f"Pengguna: {GLib.get_user_name()} • {pathlib.Path.home()}", None, "pengguna user akun")
             self._add_row("account", card, "Foto profil", "Dipakai di layar kunci (otomatis dibulatkan)", self._btn("Ganti foto…", self._pick_avatar), "avatar foto")
             self._add_row("account", card, "Kata sandi", "Ubah kata sandi akun", self._btn("Ubah", lambda _w: spawn(["x-terminal-emulator", "-e", "passwd"])), "password sandi")
-            self._add_row("account", card, "Kelola pengguna", "Tambah/hapus akun lain", self._btn("Buka", lambda _w: spawn(["cinnamon-settings-users"])), "users")
+            self._add_row("account", card, "Kelola pengguna", "Tambah/hapus akun lain", self._tool_btn("Buka", [["cinnamon-settings-users"], ["gnome-control-center", "user-accounts"], ["users-admin"]]), "users")
 
         def _pick_avatar(self, _w):
             src = self._image_chooser("Pilih foto profil")
@@ -814,7 +853,7 @@ def run_gui(start_page: str | None = None) -> int:
             card2 = self._new_section("update", page, "Alat Sistem")
             self._add_row("update", card2, "Task Manager", "Ctrl+Shift+Esc", self._btn("Buka", lambda _w: spawn([str(bin_dir / "flowmint-taskmanager")])), "proses cpu")
             self._add_row("update", card2, "Driver", "Driver perangkat keras", self._btn("Buka", lambda _w: spawn([str(bin_dir / "flowmint-drivers")])), "driver gpu")
-            self._add_row("update", card2, "Resolusi & monitor", "Layar & multi-monitor", self._btn("Buka", lambda _w: spawn(["cinnamon-settings", "display"])), "resolusi monitor display")
+            self._add_row("update", card2, "Resolusi & monitor", "Layar & multi-monitor", self._tool_btn("Buka", [["cinnamon-settings", "display"], ["gnome-control-center", "display"], ["xfce4-display-settings"], ["arandr"]]), "resolusi monitor display")
 
         # ---------- navigation & search ----------
         def _on_nav_selected(self, _lb, row):

@@ -351,6 +351,25 @@ class TestPhase3(unittest.TestCase):
             res = subprocess.run(["bash", "-n", str(sh)], capture_output=True, text=True)
             self.assertEqual(res.returncode, 0, f"Syntax error in {sh}: {res.stderr}")
 
+    def test_settings_portability_fallbacks(self):
+        st = load_module("flowmint_settings", REPO_ROOT / "apps/settings/flowmint_settings.py")
+        cmd = st.resolve_first_command([["definitely-missing-bin-xyz"], ["python3", "-V"]])
+        self.assertEqual(cmd, ["python3", "-V"])
+        self.assertIsNone(st.resolve_first_command([["definitely-missing-bin-xyz"]]))
+
+        class _FakeSchema:
+            def has_key(self, key):
+                return key == "enable-animations"
+
+        class _FakeSource:
+            def lookup(self, name, _recursive):
+                return _FakeSchema() if name == "org.gnome.desktop.interface" else None
+
+        self.assertEqual(
+            st.resolve_gsettings_schema("org.cinnamon.desktop.interface", "enable-animations", _FakeSource()),
+            ("org.gnome.desktop.interface", "enable-animations"),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

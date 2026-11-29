@@ -18,6 +18,14 @@ STATE_FILE = CONFIG_HOME / "flowmint" / "eco-state.json"
 DESKTOP_COMMAND = pathlib.Path.home() / ".local" / "bin" / "flowmint-desktop"
 
 
+def _has_cinnamon() -> bool:
+    return subprocess.run(
+        ["gsettings", "list-keys", "org.cinnamon"],
+        capture_output=True,
+        check=False,
+    ).returncode == 0
+
+
 def _get(schema: str, key: str) -> str:
     return subprocess.run(
         ["gsettings", "get", schema, key],
@@ -53,12 +61,13 @@ def _save_state(state: dict[str, object]) -> None:
 
 
 def set_eco(enabled: bool) -> None:
+    has_cinnamon = _has_cinnamon()
     if enabled:
-        extensions = _extensions()
+        extensions = _extensions() if has_cinnamon else []
         state: dict[str, object] = {
             "blur_enabled": BLUR_UUID in extensions,
             "corners_enabled": CORNERS_UUID in extensions,
-            "desktop_effects": _get("org.cinnamon", "desktop-effects") == "true",
+            "desktop_effects": (_get("org.cinnamon", "desktop-effects") == "true") if has_cinnamon else (_get("org.gnome.desktop.interface", "enable-animations") == "true"),
         }
         if STATE_FILE.exists():
             try:
@@ -70,10 +79,14 @@ def set_eco(enabled: bool) -> None:
             except (OSError, json.JSONDecodeError):
                 pass
         _save_state(state)
-        subprocess.run([str(DESKTOP_COMMAND), "stop"], check=True)
-        extensions = [item for item in _extensions() if item not in GPU_EXTENSION_UUIDS]
-        _set("org.cinnamon", "enabled-extensions", _format_extensions(extensions))
-        _set("org.cinnamon", "desktop-effects", "false")
+        if DESKTOP_COMMAND.is_file():
+            subprocess.run([str(DESKTOP_COMMAND), "stop"], check=False)
+        if has_cinnamon:
+            extensions = [item for item in _extensions() if item not in GPU_EXTENSION_UUIDS]
+            _set("org.cinnamon", "enabled-extensions", _format_extensions(extensions))
+            _set("org.cinnamon", "desktop-effects", "false")
+        else:
+            _set("org.gnome.desktop.interface", "enable-animations", "false")
         print("Mode hemat aktif.")
         return
 
@@ -87,15 +100,19 @@ def set_eco(enabled: bool) -> None:
         state.get("desktop_effects"), bool
     ):
         raise RuntimeError(f"Status Mode Hemat tidak valid: {STATE_FILE}")
-    extensions = [item for item in _extensions() if item not in GPU_EXTENSION_UUIDS]
-    if state["blur_enabled"]:
-        extensions.append(BLUR_UUID)
-    if state.get("corners_enabled", True):
-        extensions.append(CORNERS_UUID)
-    _set("org.cinnamon", "enabled-extensions", _format_extensions(extensions))
-    _set("org.cinnamon", "desktop-effects", "true" if state["desktop_effects"] else "false")
+    if has_cinnamon:
+        extensions = [item for item in _extensions() if item not in GPU_EXTENSION_UUIDS]
+        if state["blur_enabled"]:
+            extensions.append(BLUR_UUID)
+        if state.get("corners_enabled", True):
+            extensions.append(CORNERS_UUID)
+        _set("org.cinnamon", "enabled-extensions", _format_extensions(extensions))
+        _set("org.cinnamon", "desktop-effects", "true" if state["desktop_effects"] else "false")
+    else:
+        _set("org.gnome.desktop.interface", "enable-animations", "true" if state["desktop_effects"] else "false")
     STATE_FILE.unlink()
-    subprocess.run([str(DESKTOP_COMMAND), "start"], check=True)
+    if DESKTOP_COMMAND.is_file():
+        subprocess.run([str(DESKTOP_COMMAND), "start"], check=False)
     print("Mode hemat nonaktif; desktop dipulihkan.")
 
 

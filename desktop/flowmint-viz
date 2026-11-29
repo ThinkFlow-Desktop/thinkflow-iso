@@ -18,7 +18,8 @@ gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GLib, Gtk
 
 RATE = 8000
-CHUNK_SAMPLES = 320  # 25 FPS
+CHUNK_SAMPLES = 400  # 20 FPS
+SILENCE_RAW_PEAK = 16
 FREQS = [70, 160, 340, 720, 1450, 2800]
 NUM_BARS = len(FREQS)
 COEFFS = [2.0 * math.cos(2.0 * math.pi * f / RATE) for f in FREQS]
@@ -141,13 +142,27 @@ class FlowMintVisualizer(Gtk.Window):
         smooth = [0.08] * NUM_BARS
         peak_ref = 0.018
         byte_count = CHUNK_SAMPLES * 2
+        idle_settled = False
 
         try:
             while self.running:
                 raw = proc.stdout.read(byte_count)
                 if not raw or len(raw) < byte_count:
                     continue
-                samples = [x / 32768.0 for x in struct.unpack(f"<{CHUNK_SAMPLES}h", raw)]
+                raw_ints = struct.unpack(f"<{CHUNK_SAMPLES}h", raw)
+                if max(abs(x) for x in raw_ints) < SILENCE_RAW_PEAK:
+                    if idle_settled:
+                        continue
+                    smooth = [max(0.08, s * 0.70) for s in smooth]
+                    if all(s <= 0.082 for s in smooth):
+                        smooth = [0.08] * NUM_BARS
+                        idle_settled = True
+                    self.bars = list(smooth)
+                    GLib.idle_add(self.area.queue_draw)
+                    continue
+
+                idle_settled = False
+                samples = [x / 32768.0 for x in raw_ints]
                 bands = goertzel_bands(samples)
                 max_b = max(bands) if bands else 0.0
                 if max_b > peak_ref:
