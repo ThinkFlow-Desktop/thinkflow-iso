@@ -91,7 +91,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if not args.file:
         show_notice(
-            "FlowMint Windows (Wine)",
+            "ThinkFlow Windows (Wine)",
             "Klik dua kali file .exe atau .msi untuk menjalankannya dalam prefix Wine terpisah.\n"
             f"Lokasi prefix: {wine_root}",
         )

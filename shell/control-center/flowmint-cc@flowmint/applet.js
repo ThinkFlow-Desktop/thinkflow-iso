@@ -14,9 +14,33 @@ const St = imports.gi.St;
 const Tweener = imports.ui.tweener;
 const Util = imports.misc.util;
 
-function stabilizePopupMenu(menu) {
+function _loadMenuTransition() {
+    const dirs = [
+        `${GLib.get_home_dir()}/.local/share/cinnamon/applets/flowmint-menu@flowmint`,
+        "/usr/share/thinkflow/shell/start-menu/flowmint-menu@flowmint",
+    ];
+    for (const dir of dirs) {
+        if (GLib.file_test(`${dir}/menuTransition.js`, GLib.FileTest.EXISTS)) {
+            if (imports.searchPath.indexOf(dir) === -1) imports.searchPath.unshift(dir);
+            return imports.menuTransition;
+        }
+    }
+    return null;
+}
+
+function stabilizePopupMenu(menu, shouldAnimate) {
     if (!menu || menu._fmStabilized) return;
     menu._fmStabilized = true;
+    const MT = _loadMenuTransition();
+    if (MT) {
+        MT.attachPopupTransition(menu, {
+            openMs: 110,
+            closeMs: 85,
+            offsetY: -8,
+            shouldAnimate: shouldAnimate || (() => true),
+        });
+        return;
+    }
     const origOpen = menu.open.bind(menu);
     const origClose = menu.close.bind(menu);
     menu.open = () => {
@@ -109,11 +133,19 @@ class FlowMintControlCenter extends Applet.IconApplet {
         this._iconLight = `${metadata.path}/icon-light.svg`;
         this._themeSettings = safeSettings("org.cinnamon.theme");
         this._applyPanelIcon();
-        this.set_applet_tooltip("FlowMint Control Center");
+        this.set_applet_tooltip("ThinkFlow Control Center");
+
+        this._cinnamonSettings = safeSettings("org.cinnamon");
+        this._ifaceSettings = safeSettings("org.cinnamon.desktop.interface");
+        const ecoStatePath = `${GLib.get_user_config_dir()}/flowmint/eco-state.json`;
+        const shouldAnimate = () =>
+            (!this._cinnamonSettings || this._cinnamonSettings.get_boolean("desktop-effects")) &&
+            (!this._ifaceSettings || this._ifaceSettings.get_boolean("enable-animations")) &&
+            !GLib.file_test(ecoStatePath, GLib.FileTest.EXISTS);
 
         this.menuManager = new PopupMenu.PopupMenuManager(this);
         this.menu = new Applet.AppletPopupMenu(this, orientation);
-        stabilizePopupMenu(this.menu);
+        stabilizePopupMenu(this.menu, shouldAnimate);
         this.menu.setCustomStyleClass("fm-cc-shell");
         this.menu.box.set_style_class_name("fm-cc-box");
         this.menuManager.addMenu(this.menu);
@@ -123,7 +155,6 @@ class FlowMintControlCenter extends Applet.IconApplet {
         const home = GLib.get_home_dir();
         this._modeBin = `${home}/.local/bin/flowmint-mode`;
         this._settingsBin = `${home}/.local/bin/flowmint-settings`;
-        this._cinnamonSettings = safeSettings("org.cinnamon");
         if (this._themeSettings) {
             this._themeSettings.connect("changed::name", () => {
                 this._applyPanelIcon();
@@ -327,7 +358,7 @@ class FlowMintControlCenter extends Applet.IconApplet {
             this._colorSettings.set_boolean("night-light-enabled", next);
             this._refreshNightAndDnd();
         });
-        this._themeTile = this._makePill("preferences-desktop-theme-symbolic", "Mode Gelap", "FlowMint Dark", PILL_W, PILL_H, () => {
+        this._themeTile = this._makePill("preferences-desktop-theme-symbolic", "Mode Gelap", "ThinkFlow Dark", PILL_W, PILL_H, () => {
             runAsync([this._modeBin, "toggle"], () => this._refreshThemeAndSaver());
         });
         row2.add(this._nightTile.wrap);
@@ -780,7 +811,7 @@ class FlowMintControlCenter extends Applet.IconApplet {
             const themeName = this._themeSettings.get_string("name");
             const isDark = themeName !== "FlowMint-Light";
             this._themeTile.titleLbl.set_text(isDark ? "Mode Gelap" : "Mode Terang");
-            this._setPillActive(this._themeTile, isDark, isDark ? "FlowMint Dark" : "FlowMint Light");
+            this._setPillActive(this._themeTile, isDark, isDark ? "ThinkFlow Dark" : "ThinkFlow Light");
             if (this._root) {
                 if (isDark) this._root.remove_style_class_name("fm-light");
                 else this._root.add_style_class_name("fm-light");

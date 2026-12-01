@@ -141,5 +141,18 @@
     "developer": "FlowMint",
     "official": false,
     "description": "Pilih file .apk lokal untuk dipasang ke Waydroid."
+  },
+  {
+    "id": "linux-local-file",
+    "name": "Pasang Aplikasi Linux dari Berkas",
+    "category": "Linux (Berkas)",
+    "source": "portable",
+    "package": "",
+    "binary": "",
+    "icon": "system-software-install",
+    "flathub_id": "",
+    "developer": "ThinkFlow",
+    "official": false,
+    "description": "Klik Dapatkan atau seret satu file .deb, AppImage, atau arsip tar/zip ke Store. Arsip hanya dipasang bila berisi satu executable Linux ELF yang dikenali; skrip instalasi tidak dijalankan otomatis."
   }
 ]

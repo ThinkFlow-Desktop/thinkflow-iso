@@ -69,6 +69,51 @@ class TestPhase4(unittest.TestCase):
         )
         self.assertIn("waydroid app install /tmp/demo.apk", res_apk.stdout)
 
+        res_direct = subprocess.run(
+            ["python3", str(REPO_ROOT / "apps/app-worlds/flowmint_android_launcher.py"), "/tmp/demo.apk", "--dry-run"],
+            capture_output=True, text=True, check=True,
+        )
+        self.assertIn("waydroid app install /tmp/demo.apk", res_direct.stdout)
+
+        res_launch = subprocess.run(
+            ["python3", str(REPO_ROOT / "apps/app-worlds/flowmint_android_launcher.py"), "launch", "com.example.demo", "--dry-run"],
+            capture_output=True, text=True, check=True,
+        )
+        self.assertIn("waydroid app launch com.example.demo", res_launch.stdout)
+
+        res_compat = subprocess.run(
+            ["python3", str(REPO_ROOT / "apps/app-worlds/flowmint_android_launcher.py"), "compat", "--dry-run"],
+            capture_output=True, text=True, check=True,
+        )
+        self.assertIn("waydroid prop set ro.product.model Pixel 7", res_compat.stdout)
+
+    def test_android_apk_inspect_and_shortcut(self):
+        import tempfile
+        import zipfile
+
+        al = load_module("flowmint_android", REPO_ROOT / "apps/app-worlds/flowmint_android_launcher.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = pathlib.Path(tmp)
+            apk = tdir / "My_Sample_App.apk"
+            with zipfile.ZipFile(apk, "w") as zf:
+                zf.writestr("res/mipmap-xxhdpi/ic_launcher.png", b"\x89PNG\r\n\x1a\nfakeicon")
+            meta = al.inspect_apk(apk, icon_out_dir=tdir / "icons")
+            self.assertEqual(meta["label"], "My Sample App")
+            self.assertIsNotNone(meta["icon"])
+            self.assertTrue(pathlib.Path(meta["icon"]).is_file())
+
+            desktop = al.create_apk_desktop_shortcut(
+                str(meta["label"]),
+                "com.example.mysample",
+                meta["icon"],
+                apps_dir=tdir / "apps",
+                launcher_bin="/usr/bin/flowmint-android",
+            )
+            txt = desktop.read_text(encoding="utf-8")
+            self.assertIn("Name=My Sample App", txt)
+            self.assertIn("Exec=/usr/bin/flowmint-android launch com.example.mysample", txt)
+            self.assertIn("Categories=Utility;Android;", txt)
+
     def test_linux_pkg_launcher_dry_run(self):
         res = subprocess.run(
             ["python3", str(REPO_ROOT / "apps/app-worlds/flowmint_linux_launcher.py"), "/tmp/sample.deb", "--dry-run"],

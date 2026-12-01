@@ -23,13 +23,13 @@ ThinkFlow dipaketkan secara modular agar dapat dipasang penuh di atas Cinnamon m
 ## Build `.deb` Lokal
 
 ```bash
-./packaging/build-debs.sh all 1.0.0 ./dist
+./packaging/build-debs.sh all 1.0.1 ./dist
 ```
 
 Atau bangun satu komponen saja:
 
 ```bash
-./packaging/build-debs.sh thinkflow-files 1.0.0 ./dist
+./packaging/build-debs.sh thinkflow-files 1.0.1 ./dist
 ```
 
 ## Sinkronisasi Multi-Repo GitHub (`@jaiz-lana`)
@@ -39,7 +39,7 @@ Atau bangun satu komponen saja:
 ./sync-repos.sh
 
 # Sinkronkan + buat & push tag rilis (otomatis memicu build .deb di GitHub Releases)
-./sync-repos.sh --tag v1.0.0
+./sync-repos.sh --tag v1.0.1
 ```
 
 ## Lisensi

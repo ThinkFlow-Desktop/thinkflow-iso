@@ -1,6 +1,6 @@
 {
   "uuid": "flowmint-notif@flowmint",
-  "name": "FlowMint 5s Notification Countdown",
+  "name": "ThinkFlow 5s Notification Countdown",
   "description": "Membatasi notifikasi tampil 5 detik dengan animasi hitungan mundur ala Ubuntu",
   "cinnamon-version": ["6.0", "6.2", "6.4"],
   "url": "https://github.com/flowmint"

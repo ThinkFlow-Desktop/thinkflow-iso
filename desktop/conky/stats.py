@@ -70,16 +70,26 @@ def read_distro() -> str:
         return "Linux"
 
 
+_DESKTOP_CACHE: str | None = None
+
+
 def read_desktop() -> str:
-    try:
-        result = subprocess.run(
-            ["cinnamon", "--version"], capture_output=True, text=True, timeout=1, check=False
-        )
-        if result.returncode == 0 and result.stdout.strip():
-            return result.stdout.strip()
-    except (OSError, subprocess.TimeoutExpired):
-        pass
-    return os.environ.get("XDG_CURRENT_DESKTOP", "Cinnamon")
+    global _DESKTOP_CACHE
+    if _DESKTOP_CACHE is not None:
+        return _DESKTOP_CACHE
+    xdg_desktop = os.environ.get("XDG_CURRENT_DESKTOP", "").strip()
+    if "cinnamon" in xdg_desktop.lower() or (not xdg_desktop and shutil.which("cinnamon")):
+        try:
+            result = subprocess.run(
+                ["cinnamon", "--version"], capture_output=True, text=True, timeout=1, check=False
+            )
+            if result.returncode == 0 and result.stdout.strip():
+                _DESKTOP_CACHE = result.stdout.strip()
+                return _DESKTOP_CACHE
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    _DESKTOP_CACHE = xdg_desktop or "Linux Desktop"
+    return _DESKTOP_CACHE
 
 
 def _read_state(path: pathlib.Path) -> dict:

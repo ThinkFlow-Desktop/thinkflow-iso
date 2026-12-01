@@ -275,7 +275,7 @@ function _applyPayload(data) {
     }
 
     let tip = artist ? (title + " — " + artist) : title;
-    if (_tooltip) _tooltip.set_text(tip || "FlowMint Lirik");
+    if (_tooltip) _tooltip.set_text(tip || "ThinkFlow Lirik");
 
     _lastStatus = status;
     _lastSide = side;
@@ -340,7 +340,7 @@ function enable() {
     _box.add_child(_noteIcon);
     _box.add_child(_label);
     _box.add_child(_dot);
-    _tooltip = new Tooltips.Tooltip(_box, "FlowMint Lirik");
+    _tooltip = new Tooltips.Tooltip(_box, "ThinkFlow Lirik");
 
     Main.layoutManager.addChrome(_box, { visibleInFullscreen: false, affectsStruts: false });
     _box.hide();

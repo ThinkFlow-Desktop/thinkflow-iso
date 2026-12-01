@@ -1,6 +1,6 @@
 {
   "uuid": "flowmint-corners@flowmint",
-  "name": "FlowMint Rounded Window Corners",
+  "name": "ThinkFlow Rounded Window Corners",
   "description": "Forces smooth GPU anti-aliased 4-corner rounded borders on all unmaximized windows (GTK, Electron, Qt, Wine).",
   "cinnamon-version": ["6.0", "6.2", "6.4"],
   "version": "1.0.0",

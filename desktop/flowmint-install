@@ -357,7 +357,7 @@ def _install() -> None:
     autostart = (
         "[Desktop Entry]\n"
         "Type=Application\n"
-        "Name=FlowMint Desktop Widgets\n"
+        "Name=ThinkFlow Desktop Widgets\n"
         f"Exec={BIN_DIR / 'flowmint-desktop'} start\n"
         "X-GNOME-Autostart-enabled=true\n"
         "NoDisplay=true\n"
@@ -366,7 +366,7 @@ def _install() -> None:
     viz_autostart = (
         "[Desktop Entry]\n"
         "Type=Application\n"
-        "Name=FlowMint Audio Visualizer\n"
+        "Name=ThinkFlow Audio Visualizer\n"
         f"Exec={BIN_DIR / 'flowmint-viz'}\n"
         "X-GNOME-Autostart-enabled=true\n"
         "NoDisplay=true\n"

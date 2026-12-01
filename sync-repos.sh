@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Sync local ThinkFlow monorepo to 10 modular GitHub repositories under jaiz-lana.
+# Sync local ThinkFlow monorepo to 10 modular GitHub repositories under ThinkFlow-Desktop.
 # Usage:
 #   ./sync-repos.sh                # Create missing repos & push main to all 10 repos
 #   ./sync-repos.sh --tag v1.0.0   # Also create & push release tag to trigger .deb GitHub Releases
@@ -9,7 +9,7 @@
 set -euo pipefail
 umask 022
 
-OWNER="jaiz-lana"
+OWNER="ThinkFlow-Desktop"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 STAGE_BASE="/tmp/thinkflow-repos"
 DRY_RUN=0

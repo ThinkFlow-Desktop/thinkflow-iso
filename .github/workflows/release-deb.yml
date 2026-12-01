@@ -9,7 +9,7 @@ on:
       version:
         description: "Package version (without leading v)"
         required: false
-        default: "1.0.0"
+        default: "1.0.1"
 
 permissions:
   contents: write
@@ -30,7 +30,7 @@ jobs:
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             echo "version=${GITHUB_REF#refs/tags/v}" >> "$GITHUB_OUTPUT"
           else
-            echo "version=${{ github.event.inputs.version || '1.0.0' }}" >> "$GITHUB_OUTPUT"
+            echo "version=${{ github.event.inputs.version || '1.0.1' }}" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Build .deb packages
@@ -41,10 +41,13 @@ jobs:
             echo "=== $f ==="
             dpkg-deb --info "$f"
           done
+          (cd ./dist && sha256sum *.deb > SHA256SUMS && sha256sum --check SHA256SUMS)
 
       - name: Upload Release Assets
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/*.deb
+          files: |
+            dist/*.deb
+            dist/SHA256SUMS
           generate_release_notes: true

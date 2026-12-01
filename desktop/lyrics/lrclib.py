@@ -13,7 +13,7 @@ import urllib.request
 
 from lrc import is_duration_match
 
-USER_AGENT = "FlowMint/1.0 (https://github.com/jaiz-lana/flowmint)"
+USER_AGENT = "ThinkFlow/1.0 (https://github.com/ThinkFlow-Desktop/thinkflow-hud)"
 API_BASE = "https://lrclib.net/api"
 MIN_INTERVAL_S = 0.35
 REQUEST_TIMEOUT_S = 5.0

@@ -1,6 +1,6 @@
 {
   "uuid": "flowmint-menu@flowmint",
-  "name": "FlowMint Start Menu",
-  "description": "Menu 3-kolom modern FlowMint: sidebar profil & favorit, kategori, daftar aplikasi 2-baris, dan pencarian bawah.",
+  "name": "ThinkFlow Start Menu",
+  "description": "Menu 3-kolom modern ThinkFlow: sidebar profil & favorit, kategori, daftar aplikasi 2-baris, dan pencarian bawah.",
   "max-instances": 1
 }

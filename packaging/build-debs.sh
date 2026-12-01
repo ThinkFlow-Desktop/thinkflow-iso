@@ -7,7 +7,7 @@ umask 022
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TARGET="${1:-all}"
-RAW_VER="${2:-1.0.0}"
+RAW_VER="${2:-1.0.1}"
 VERSION="${RAW_VER#v}"
 OUT_DIR="${3:-${REPO_ROOT}/dist}"
 
@@ -37,8 +37,8 @@ write_deb_meta() {
         echo "Section: x11"
         echo "Priority: optional"
         echo "Architecture: all"
-        echo "Maintainer: jaiz-lana <jaiz-lana@users.noreply.github.com>"
-        echo "Homepage: https://github.com/jaiz-lana/${pkg}"
+        echo "Maintainer: jaiz-lana <thinkflow.desktop@gmail.com>"
+        echo "Homepage: https://github.com/ThinkFlow-Desktop/${pkg}"
         [[ -n "$deps" ]] && echo "Depends: ${deps}"
         [[ -n "$recs" ]] && echo "Recommends: ${recs}"
         echo "Description: ${desc}"
@@ -80,12 +80,19 @@ build_one() {
 
     case "$pkg" in
         thinkflow-shell)
-            mkdir -p "${stage}/usr/share/thinkflow/shell" \
+            mkdir -p "${stage}/usr/share/thinkflow/shell/cinnamon-applets" \
+                     "${stage}/usr/share/thinkflow/shell/cinnamon-extensions" \
                      "${stage}/usr/share/thinkflow/assets/menus" \
                      "${stage}/usr/share/thinkflow/assets/wallpapers" \
                      "${stage}/usr/share/thinkflow/assets/logo" \
                      "${stage}/usr/bin"
             cp -a "${REPO_ROOT}/shell/." "${stage}/usr/share/thinkflow/shell/"
+            if [[ -d "${REPO_ROOT}/desktop/panel-applet" ]]; then
+                cp -a "${REPO_ROOT}/desktop/panel-applet/." "${stage}/usr/share/thinkflow/shell/cinnamon-applets/"
+            fi
+            if [[ -d "${REPO_ROOT}/desktop/lyrics/extension" ]]; then
+                cp -a "${REPO_ROOT}/desktop/lyrics/extension/." "${stage}/usr/share/thinkflow/shell/cinnamon-extensions/"
+            fi
             cp -a "${REPO_ROOT}/assets/menus/." "${stage}/usr/share/thinkflow/assets/menus/"
             cp -a "${REPO_ROOT}/assets/wallpapers/." "${stage}/usr/share/thinkflow/assets/wallpapers/"
             cp -a "${REPO_ROOT}/assets/logo/." "${stage}/usr/share/thinkflow/assets/logo/"
@@ -109,6 +116,8 @@ EOF
         thinkflow-hud)
             mkdir -p "${stage}/usr/share/thinkflow/desktop" "${stage}/usr/bin"
             cp -a "${REPO_ROOT}/desktop/." "${stage}/usr/share/thinkflow/desktop/"
+            rm -rf "${stage}/usr/share/thinkflow/desktop/panel-applet" \
+                   "${stage}/usr/share/thinkflow/desktop/lyrics/extension"
             find "${stage}/usr/share/thinkflow/desktop" -name "__pycache__" -type d -exec rm -rf {} + 2>/dev/null || true
             for bin_name in flowmint-desktop flowmint-eco flowmint-viz; do
                 chmod 0755 "${stage}/usr/share/thinkflow/desktop/${bin_name}"
@@ -122,7 +131,7 @@ EOF
             write_deb_meta "$stage" "$pkg" \
                 "python3, python3-gi, gir1.2-gtk-3.0" \
                 "conky-all | conky, cava, playerctl" \
-                "ThinkFlow HUD widgets (Clock Hub, Conky, Cava Visualizer, Lyrics, Eco Mode)"
+                "ThinkFlow HUD widgets (Conky, Cava Visualizer, Lyrics, Eco Mode)"
             ;;
 
         thinkflow-files)
@@ -148,7 +157,7 @@ EOF
                 "${stage}/usr/share/applications" "thinkflow-store.desktop" "flowmint-store" "/usr/bin/thinkflow-store"
             write_deb_meta "$stage" "$pkg" \
                 "python3, python3-gi, gir1.2-gtk-3.0, apt" \
-                "policykit-1 | pkexec, flatpak" \
+                "pkexec | policykit-1, flatpak" \
                 "ThinkFlow Store — curated APT, Flathub, Wine, and APK application store"
             ;;
 
@@ -199,7 +208,9 @@ EOF
         thinkflow-update)
             mkdir -p "${stage}/usr/lib/thinkflow/update" "${stage}/usr/bin" "${stage}/usr/lib/systemd/user"
             install -m 0755 "${REPO_ROOT}/apps/update/flowmint_update.py" "${stage}/usr/lib/thinkflow/update/flowmint_update.py"
-            install -m 0644 "${REPO_ROOT}/apps/update/flowmint-update-check.service" "${stage}/usr/lib/systemd/user/flowmint-update-check.service"
+            sed 's|%h/.local/bin/flowmint-update|/usr/bin/thinkflow-update|g' \
+                "${REPO_ROOT}/apps/update/flowmint-update-check.service" > "${stage}/usr/lib/systemd/user/flowmint-update-check.service"
+            chmod 0644 "${stage}/usr/lib/systemd/user/flowmint-update-check.service"
             install -m 0644 "${REPO_ROOT}/apps/update/flowmint-update-check.timer" "${stage}/usr/lib/systemd/user/flowmint-update-check.timer"
             ln -sfn "/usr/lib/thinkflow/update/flowmint_update.py" "${stage}/usr/bin/thinkflow-update"
             ln -sfn "thinkflow-update" "${stage}/usr/bin/flowmint-update"
@@ -207,7 +218,7 @@ EOF
                 "${stage}/usr/share/applications" "thinkflow-update.desktop" "flowmint-update" "/usr/bin/thinkflow-update"
             write_deb_meta "$stage" "$pkg" \
                 "python3, python3-gi, gir1.2-gtk-3.0, apt" \
-                "policykit-1 | pkexec, flatpak" \
+                "pkexec | policykit-1, flatpak" \
                 "ThinkFlow Update — GTK3 APT + Flatpak updater, history, and cache cleaner"
             ;;
 
@@ -216,20 +227,26 @@ EOF
             for py in flowmint_wine_launcher.py flowmint_android_launcher.py flowmint_linux_launcher.py flowmint_office_setup.py; do
                 install -m 0755 "${REPO_ROOT}/apps/app-worlds/${py}" "${stage}/usr/lib/thinkflow/runtime/${py}"
             done
-            ln -sfn "/usr/lib/thinkflow/runtime/flowmint_wine_launcher.py" "${stage}/usr/bin/thinkflow-wine-launcher"
-            ln -sfn "thinkflow-wine-launcher" "${stage}/usr/bin/flowmint-wine-launcher"
-            ln -sfn "/usr/lib/thinkflow/runtime/flowmint_android_launcher.py" "${stage}/usr/bin/thinkflow-android-launcher"
-            ln -sfn "thinkflow-android-launcher" "${stage}/usr/bin/flowmint-android-launcher"
-            ln -sfn "/usr/lib/thinkflow/runtime/flowmint_linux_launcher.py" "${stage}/usr/bin/thinkflow-linux-launcher"
-            ln -sfn "thinkflow-linux-launcher" "${stage}/usr/bin/flowmint-linux-launcher"
+            ln -sfn "/usr/lib/thinkflow/runtime/flowmint_wine_launcher.py" "${stage}/usr/bin/thinkflow-wine"
+            ln -sfn "thinkflow-wine" "${stage}/usr/bin/flowmint-wine"
+            ln -sfn "thinkflow-wine" "${stage}/usr/bin/thinkflow-wine-launcher"
+            ln -sfn "thinkflow-wine" "${stage}/usr/bin/flowmint-wine-launcher"
+            ln -sfn "/usr/lib/thinkflow/runtime/flowmint_android_launcher.py" "${stage}/usr/bin/thinkflow-android"
+            ln -sfn "thinkflow-android" "${stage}/usr/bin/flowmint-android"
+            ln -sfn "thinkflow-android" "${stage}/usr/bin/thinkflow-android-launcher"
+            ln -sfn "thinkflow-android" "${stage}/usr/bin/flowmint-android-launcher"
+            ln -sfn "/usr/lib/thinkflow/runtime/flowmint_linux_launcher.py" "${stage}/usr/bin/thinkflow-linux"
+            ln -sfn "thinkflow-linux" "${stage}/usr/bin/flowmint-linux"
+            ln -sfn "thinkflow-linux" "${stage}/usr/bin/thinkflow-linux-launcher"
+            ln -sfn "thinkflow-linux" "${stage}/usr/bin/flowmint-linux-launcher"
             ln -sfn "/usr/lib/thinkflow/runtime/flowmint_office_setup.py" "${stage}/usr/bin/thinkflow-office-setup"
             ln -sfn "thinkflow-office-setup" "${stage}/usr/bin/flowmint-office-setup"
             install_desktop_file "${REPO_ROOT}/assets/desktop/flowmint-wine-handler.desktop" \
-                "${stage}/usr/share/applications" "thinkflow-wine-handler.desktop" "flowmint-wine-launcher" "/usr/bin/thinkflow-wine-launcher"
+                "${stage}/usr/share/applications" "thinkflow-wine-handler.desktop" "flowmint-wine" "/usr/bin/thinkflow-wine"
             install_desktop_file "${REPO_ROOT}/assets/desktop/flowmint-android-handler.desktop" \
-                "${stage}/usr/share/applications" "thinkflow-android-handler.desktop" "flowmint-android-launcher" "/usr/bin/thinkflow-android-launcher"
+                "${stage}/usr/share/applications" "thinkflow-android-handler.desktop" "flowmint-android" "/usr/bin/thinkflow-android"
             install_desktop_file "${REPO_ROOT}/assets/desktop/flowmint-android-window.desktop" \
-                "${stage}/usr/share/applications" "thinkflow-android-window.desktop" "flowmint-android-launcher" "/usr/bin/thinkflow-android-launcher"
+                "${stage}/usr/share/applications" "thinkflow-android-window.desktop" "flowmint-android" "/usr/bin/thinkflow-android"
             write_deb_meta "$stage" "$pkg" \
                 "python3, python3-gi, gir1.2-gtk-3.0" \
                 "flatpak, wine, waydroid, weston" \

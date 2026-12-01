@@ -1,6 +1,6 @@
 {
   "uuid": "flowmint-cc@flowmint",
-  "name": "FlowMint Control Center",
-  "description": "Panel cepat FlowMint: Jaringan, Bluetooth, Dark/Light mode, Mode Hemat, Suara, dan Desktop Virtual.",
+  "name": "ThinkFlow Control Center",
+  "description": "Panel cepat ThinkFlow: Jaringan, Bluetooth, Dark/Light mode, Mode Hemat, Suara, dan Desktop Virtual.",
   "max-instances": 1
 }

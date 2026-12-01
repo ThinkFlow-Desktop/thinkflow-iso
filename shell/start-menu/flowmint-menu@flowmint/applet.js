@@ -20,25 +20,16 @@ const Util = imports.misc.util;
 const appsys = Cinnamon.AppSystem.get_default();
 const VIEWPORT_BATCH = 10;
 
-function stabilizePopupMenu(menu) {
+function stabilizePopupMenu(menu, shouldAnimate) {
     if (!menu || menu._fmStabilized) return;
     menu._fmStabilized = true;
-    const origOpen = menu.open.bind(menu);
-    const origClose = menu.close.bind(menu);
-    menu.open = () => {
-        Tweener.removeTweens(menu.actor);
-        menu.animating = false;
-        menu.actor.opacity = 255;
-        menu.actor.set_size(-1, -1);
-        origOpen(false);
-    };
-    menu.close = () => {
-        Tweener.removeTweens(menu.actor);
-        menu.animating = false;
-        menu.actor.opacity = 255;
-        menu.actor.set_size(-1, -1);
-        origClose(false);
-    };
+    const MenuTransition = imports.menuTransition;
+    MenuTransition.attachPopupTransition(menu, {
+        openMs: 120,
+        closeMs: 90,
+        offsetY: 8,
+        shouldAnimate: shouldAnimate || (() => true),
+    });
 }
 
 class FlowMintMenuApplet extends Applet.TextIconApplet {
@@ -58,12 +49,23 @@ class FlowMintMenuApplet extends Applet.TextIconApplet {
         this.settings.bind("overlay-key", "overlayKey", this._bindKey.bind(this));
 
         this._updateIcon();
-        this.set_applet_tooltip("FlowMint Start Menu");
+        this.set_applet_tooltip("ThinkFlow Start Menu");
         this._applet_icon.set_style("icon-size: 18px;");
+
+        if (metadata && metadata.path && imports.searchPath.indexOf(metadata.path) === -1) {
+            imports.searchPath.unshift(metadata.path);
+        }
+        this._cinnamonSettings = new Gio.Settings({ schema_id: "org.cinnamon" });
+        this._ifaceSettings = new Gio.Settings({ schema_id: "org.cinnamon.desktop.interface" });
+        const ecoStatePath = `${GLib.get_user_config_dir()}/flowmint/eco-state.json`;
+        const shouldAnimate = () =>
+            this._cinnamonSettings.get_boolean("desktop-effects") &&
+            this._ifaceSettings.get_boolean("enable-animations") &&
+            !GLib.file_test(ecoStatePath, GLib.FileTest.EXISTS);
 
         this.menuManager = new PopupMenu.PopupMenuManager(this);
         this.menu = new Applet.AppletPopupMenu(this, orientation);
-        stabilizePopupMenu(this.menu);
+        stabilizePopupMenu(this.menu, shouldAnimate);
         this.menu.setCustomStyleClass("fm-popup-shell");
         this.menu.box.set_style_class_name("fm-popup-box");
         this.menuManager.addMenu(this.menu);
@@ -136,11 +138,7 @@ class FlowMintMenuApplet extends Applet.TextIconApplet {
     }
 
     _toggleMenuInstant() {
-        if (this.menu.isOpen) {
-            this.menu.close(false);
-        } else {
-            this.menu.open(false);
-        }
+        this.menu.toggle();
     }
 
     _bindKey() {
@@ -307,6 +305,13 @@ class FlowMintMenuApplet extends Applet.TextIconApplet {
         });
         this._searchEntry.set_secondary_icon(new St.Icon({ icon_name: "edit-find-symbolic", icon_size: 16 }));
         this._searchEntry.clutter_text.connect("text-changed", () => this._onSearchChanged());
+        this._searchEntry.clutter_text.connect("key-press-event", (_actor, event) => {
+            if (event.get_key_symbol() === Clutter.KEY_Escape) {
+                this.menu.close();
+                return Clutter.EVENT_STOP;
+            }
+            return Clutter.EVENT_PROPAGATE;
+        });
         this._searchEntry.clutter_text.connect("activate", () => {
             if (this._visibleApps.length > 0) {
                 this.menu.close();

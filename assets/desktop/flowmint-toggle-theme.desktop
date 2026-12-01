@@ -2,7 +2,7 @@
 [Desktop Entry]
 Type=Application
 Name=ThinkFlow: Ganti Dark / Light
-Comment=Ubah tema FlowMint antara mode Gelap dan Terang dalam satu klik
+Comment=Ubah tema ThinkFlow antara mode Gelap dan Terang dalam satu klik
 Exec=flowmint-mode toggle
 Icon=preferences-desktop-theme
 Terminal=false

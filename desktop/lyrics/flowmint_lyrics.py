@@ -466,7 +466,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if cmd == "on":
         if not cfg.get("privacy_acknowledged") and "--yes" not in args:
-            print("FlowMint Lirik mengirim judul, artis, album, dan durasi lagu ke lrclib.net.")
+            print("ThinkFlow Lirik mengirim judul, artis, album, dan durasi lagu ke lrclib.net.")
             print("Tidak ada data lain yang dikirim dan tidak ada telemetry.")
             ans = input("Aktifkan fitur lirik? [y/N]: ").strip().lower()
             if ans not in ("y", "ya", "yes"):
@@ -476,7 +476,7 @@ def main(argv: list[str] | None = None) -> int:
         cfg["privacy_acknowledged"] = True
         save_config(cfg)
         _start_daemon()
-        print("FlowMint Lirik diaktifkan.")
+        print("ThinkFlow Lirik diaktifkan.")
         return 0
 
     if cmd == "off":
@@ -484,7 +484,7 @@ def main(argv: list[str] | None = None) -> int:
         save_config(cfg)
         _stop_daemon()
         clear_now(side=str(cfg.get("side", "right")))
-        print("FlowMint Lirik dimatikan.")
+        print("ThinkFlow Lirik dimatikan.")
         return 0
 
     if cmd == "offset":

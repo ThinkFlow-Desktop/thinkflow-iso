@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 [Unit]
-Description=FlowMint Daily Update Check (read-only, no telemetry)
+Description=ThinkFlow Daily Update Check (read-only, no telemetry)
 
 [Service]
 Type=oneshot

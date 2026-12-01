@@ -14,9 +14,33 @@ const St = imports.gi.St;
 const Tweener = imports.ui.tweener;
 const Util = imports.misc.util;
 
-function stabilizePopupMenu(menu) {
+function _loadMenuTransition() {
+    const dirs = [
+        `${GLib.get_home_dir()}/.local/share/cinnamon/applets/flowmint-menu@flowmint`,
+        "/usr/share/thinkflow/shell/start-menu/flowmint-menu@flowmint",
+    ];
+    for (const dir of dirs) {
+        if (GLib.file_test(`${dir}/menuTransition.js`, GLib.FileTest.EXISTS)) {
+            if (imports.searchPath.indexOf(dir) === -1) imports.searchPath.unshift(dir);
+            return imports.menuTransition;
+        }
+    }
+    return null;
+}
+
+function stabilizePopupMenu(menu, shouldAnimate) {
     if (!menu || menu._fmStabilized) return;
     menu._fmStabilized = true;
+    const MT = _loadMenuTransition();
+    if (MT) {
+        MT.attachPopupTransition(menu, {
+            openMs: 110,
+            closeMs: 85,
+            offsetY: -8,
+            shouldAnimate: shouldAnimate || (() => true),
+        });
+        return;
+    }
     const origOpen = menu.open.bind(menu);
     const origClose = menu.close.bind(menu);
     menu.open = () => {
@@ -252,9 +276,17 @@ class FlowMintClockHubApplet extends Applet.Applet {
         this.actor.add_style_class_name("fm-clock-hub");
         this.actor.set_style("background-color: transparent; background-image: none; border: none; box-shadow: none;");
 
+        this._cinnamonSettings = new Gio.Settings({ schema_id: "org.cinnamon" });
+        this._ifaceSettings = new Gio.Settings({ schema_id: "org.cinnamon.desktop.interface" });
+        const ecoStatePath = `${GLib.get_user_config_dir()}/flowmint/eco-state.json`;
+        const shouldAnimate = () =>
+            this._cinnamonSettings.get_boolean("desktop-effects") &&
+            this._ifaceSettings.get_boolean("enable-animations") &&
+            !GLib.file_test(ecoStatePath, GLib.FileTest.EXISTS);
+
         this.menuManager = new PopupMenu.PopupMenuManager(this);
         this.menu = new Applet.AppletPopupMenu(this, orientation);
-        stabilizePopupMenu(this.menu);
+        stabilizePopupMenu(this.menu, shouldAnimate);
         this.menu.actor.add_style_class_name("fm-hub-shell");
         if (this.menu.box) {
             this.menu.box.add_style_class_name("fm-hub-box");
@@ -531,12 +563,12 @@ class FlowMintClockHubApplet extends Applet.Applet {
                 let mRem = res.diffMin % 60;
                 let remTxt = hRem > 0 ? `${hRem} jam ${mRem} menit lagi` : `${mRem} menit lagi`;
                 let body = (item.time ? `${item.time} · ` : "") + `${item.title} (mulai ${remTxt})`;
-                Util.spawn(["notify-send", "-a", "FlowMint Agenda", "-i", "preferences-system-notifications-symbolic", "Pengingat Agenda", body]);
+                Util.spawn(["notify-send", "-a", "ThinkFlow Agenda", "-i", "preferences-system-notifications-symbolic", "Pengingat Agenda", body]);
             } else if (res.action === "repeat") {
                 item.last_remind_hour = res.bucket;
                 changed = true;
                 let body = (item.time ? `${item.time} · ` : "") + item.title;
-                Util.spawn(["notify-send", "-a", "FlowMint Agenda", "-i", "preferences-system-notifications-symbolic", "-h", "boolean:transient:true", `Pengingat Berkala (${res.bucket} jam lagi)`, body]);
+                Util.spawn(["notify-send", "-a", "ThinkFlow Agenda", "-i", "preferences-system-notifications-symbolic", "-h", "boolean:transient:true", `Pengingat Berkala (${res.bucket} jam lagi)`, body]);
             }
         }
         if (changed) {
@@ -637,7 +669,8 @@ class FlowMintClockHubApplet extends Applet.Applet {
             this._buildPopupLazy();
         }
         let target = tabId || "calendar";
-        if (this.menu.isOpen) {
+        const isMenuOpen = this.menu._tfMachine ? this.menu._tfMachine.isOpen : this.menu.isOpen;
+        if (isMenuOpen) {
             if (this._activePage !== target) {
                 this._switchPage(target, true);
             } else {

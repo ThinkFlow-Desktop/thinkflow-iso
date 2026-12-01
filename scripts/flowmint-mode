@@ -5,6 +5,7 @@
 import argparse
 import ast
 import pathlib
+import shutil
 import subprocess
 import sys
 
@@ -23,18 +24,27 @@ def pick_icon_theme(preferred: str, fallback: str) -> str:
     return fallback
 
 
+def pick_gtk_theme(candidates: tuple[str, ...], fallback: str) -> str:
+    home = pathlib.Path.home()
+    for candidate in candidates:
+        for base in (home / ".themes", home / ".local/share/themes", pathlib.Path("/usr/share/themes")):
+            if (base / candidate).is_dir():
+                return candidate
+    return fallback
+
+
 THEMES = {
     "dark": {
         "cinnamon": "FlowMint-Dark",
-        "gtk": "Mint-Y-Dark-Red",
-        "wm": "Mint-Y-Dark-Red",
+        "gtk": pick_gtk_theme(("Mint-Y-Dark-Red", "Adwaita-dark"), "Adwaita-dark"),
+        "wm": pick_gtk_theme(("Mint-Y-Dark-Red", "Adwaita-dark"), "Adwaita-dark"),
         "icon": pick_icon_theme("FlowMint", "ePapirus-Dark"),
         "color_scheme": "prefer-dark",
     },
     "light": {
         "cinnamon": "FlowMint-Light",
-        "gtk": "Mint-Y-Red",
-        "wm": "Mint-Y-Red",
+        "gtk": pick_gtk_theme(("Mint-Y-Red", "Adwaita"), "Adwaita"),
+        "wm": pick_gtk_theme(("Mint-Y-Red", "Adwaita"), "Adwaita"),
         "icon": pick_icon_theme("FlowMint-Light", "ePapirus"),
         "color_scheme": "prefer-light",
     },
@@ -104,9 +114,10 @@ def current_theme_mode() -> str:
 
 
 def set_saver_mode(enabled: bool, dry_run: bool = False) -> None:
-    if not dry_run and ECO_BIN.is_file():
+    eco_cmd = str(ECO_BIN) if ECO_BIN.is_file() else (shutil.which("flowmint-eco") or shutil.which("thinkflow-eco"))
+    if not dry_run and eco_cmd:
         subprocess.run(
-            [str(ECO_BIN), "on" if enabled else "off"],
+            [eco_cmd, "on" if enabled else "off"],
             check=True,
         )
         return

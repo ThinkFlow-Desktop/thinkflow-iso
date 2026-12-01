@@ -2,7 +2,7 @@
   "menu-icon": {
     "type": "iconfilechooser",
     "default": "start-here",
-    "description": "Ikon tombol Start (bawaan: logo FlowMint)"
+    "description": "Ikon tombol Start (bawaan: logo ThinkFlow)"
   },
   "menu-label": {
     "type": "entry",
@@ -12,6 +12,6 @@
   "overlay-key": {
     "type": "keybinding",
     "default": "Super_L",
-    "description": "Pintasan keyboard untuk membuka FlowMint Start Menu"
+    "description": "Pintasan keyboard untuk membuka ThinkFlow Start Menu"
   }
 }

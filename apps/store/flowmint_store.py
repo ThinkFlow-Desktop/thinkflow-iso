@@ -9,18 +9,25 @@ import pathlib
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
+import tarfile
 import threading
 import time
 from typing import Any
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
 
 GITHUB_REG_FILE = pathlib.Path(os.environ.get("XDG_CONFIG_HOME", pathlib.Path.home() / ".config")) / "flowmint/github-installed.json"
 GITHUB_APP_DIR = pathlib.Path.home() / ".local/share/flowmint/github-apps"
+LOCAL_APP_REG_FILE = pathlib.Path(os.environ.get("XDG_CONFIG_HOME", pathlib.Path.home() / ".config")) / "flowmint/local-apps.json"
+LOCAL_APP_DIR = pathlib.Path.home() / ".local/share/flowmint/local-apps"
+LOCAL_APP_DESKTOP_DIR = pathlib.Path.home() / ".local/share/applications"
 STORE_CACHE_DIR = pathlib.Path(os.environ.get("XDG_CACHE_HOME", pathlib.Path.home() / ".cache")) / "flowmint/store"
+PORTABLE_ARCHIVE_SUFFIXES = (".tar.gz", ".tgz", ".tar.xz", ".tar.bz2", ".tar", ".zip")
 FLATHUB_LOCAL_ICON_DIRS = (
     pathlib.Path("/var/lib/flatpak/appstream/flathub/x86_64/active/icons/128x128"),
     pathlib.Path("/var/lib/flatpak/appstream/flathub/x86_64/active/icons/64x64"),
@@ -149,13 +156,233 @@ def save_github_registry(reg: dict[str, dict[str, str]], path: pathlib.Path = GI
     tmp.replace(path)
 
 
+def load_local_registry(path: pathlib.Path = LOCAL_APP_REG_FILE) -> dict[str, dict[str, str]]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def save_local_registry(reg: dict[str, dict[str, str]], path: pathlib.Path = LOCAL_APP_REG_FILE) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(reg, indent=2), encoding="utf-8")
+    tmp.replace(path)
+
+
+def _local_app_id(filename: str) -> str:
+    base = pathlib.Path(filename).name
+    low = base.lower()
+    suffix = next((s for s in sorted((*PORTABLE_ARCHIVE_SUFFIXES, ".appimage"), key=len, reverse=True) if low.endswith(s)), "")
+    stem = base[:-len(suffix)] if suffix else pathlib.Path(base).stem
+    app_id = re.sub(r"[^A-Za-z0-9._-]+", "-", stem).strip(".-_").lower()[:80]
+    if not app_id:
+        raise ValueError("Nama file tidak dapat dijadikan nama aplikasi.")
+    return app_id
+
+
+def _archive_target(root: pathlib.Path, member_name: str) -> pathlib.Path:
+    relative = pathlib.PurePosixPath(member_name)
+    if relative.is_absolute() or not relative.parts or ".." in relative.parts or "\\" in member_name:
+        raise ValueError(f"Arsip berisi path tidak aman: {member_name}")
+    base = root.resolve()
+    target = root.joinpath(*relative.parts).resolve()
+    if os.path.commonpath((str(base), str(target))) != str(base):
+        raise ValueError(f"Arsip berisi path di luar folder: {member_name}")
+    return target
+
+
+def _write_archive_file(target: pathlib.Path, source, executable: bool) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with target.open("xb") as out:
+        shutil.copyfileobj(source, out)
+    target.chmod(0o755 if executable else 0o644)
+
+
+def extract_portable_archive(archive_path: pathlib.Path, destination: pathlib.Path) -> pathlib.Path:
+    destination.mkdir(parents=True, exist_ok=False)
+    try:
+        if zipfile.is_zipfile(archive_path):
+            with zipfile.ZipFile(archive_path) as archive:
+                members = archive.infolist()
+                total_size = sum(member.file_size for member in members)
+                if total_size > shutil.disk_usage(destination).free:
+                    raise ValueError("Arsip lebih besar daripada ruang disk yang tersedia.")
+                for member in members:
+                    if member.flag_bits & 0x1:
+                        raise ValueError(f"Arsip terenkripsi tidak didukung: {member.filename}")
+                    target = _archive_target(destination, member.filename)
+                    mode = (member.external_attr >> 16) & 0xFFFF
+                    file_type = stat.S_IFMT(mode)
+                    if file_type not in (0, stat.S_IFREG, stat.S_IFDIR):
+                        raise ValueError(f"Arsip berisi tautan atau file khusus: {member.filename}")
+                    if member.is_dir() or file_type == stat.S_IFDIR:
+                        target.mkdir(parents=True, exist_ok=True)
+                    else:
+                        with archive.open(member) as source:
+                            _write_archive_file(target, source, bool(mode & 0o111))
+        else:
+            with tarfile.open(archive_path, mode="r:*") as archive:
+                members = archive.getmembers()
+                total_size = sum(member.size for member in members if member.isfile())
+                if total_size > shutil.disk_usage(destination).free:
+                    raise ValueError("Arsip lebih besar daripada ruang disk yang tersedia.")
+                for member in members:
+                    target = _archive_target(destination, member.name)
+                    if member.isdir():
+                        target.mkdir(parents=True, exist_ok=True)
+                    elif member.isfile():
+                        source = archive.extractfile(member)
+                        if source is None:
+                            raise ValueError(f"Tidak dapat membaca file arsip: {member.name}")
+                        with source:
+                            _write_archive_file(target, source, bool(member.mode & 0o111))
+                    else:
+                        raise ValueError(f"Arsip berisi tautan atau file khusus: {member.name}")
+        return destination
+    except Exception:
+        shutil.rmtree(destination)
+        raise
+
+
+def _elf_executables(root: pathlib.Path) -> list[pathlib.Path]:
+    candidates = []
+    for path in root.rglob("*"):
+        try:
+            if not path.is_file() or not (path.stat().st_mode & 0o111):
+                continue
+            with path.open("rb") as stream:
+                if stream.read(4) == b"\x7fELF":
+                    candidates.append(path)
+        except OSError:
+            continue
+    return candidates
+
+
+def _desktop_quote(value: str) -> str:
+    escaped = value.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%")
+    return f'"{escaped}"'
+
+
+def _desktop_value(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "")
+
+
+def install_local_linux_app(
+    source_path: str | pathlib.Path,
+    app_root: pathlib.Path = LOCAL_APP_DIR,
+    desktop_dir: pathlib.Path = LOCAL_APP_DESKTOP_DIR,
+    registry_path: pathlib.Path = LOCAL_APP_REG_FILE,
+) -> dict[str, str]:
+    source = pathlib.Path(source_path).expanduser().resolve()
+    if not source.is_file():
+        raise ValueError("File aplikasi tidak ditemukan.")
+    app_id = _local_app_id(source.name)
+    registry = load_local_registry(registry_path)
+    app_dir = app_root / app_id
+    desktop_path = desktop_dir / f"thinkflow-local-{app_id}.desktop"
+    if app_id in registry or app_dir.exists() or desktop_path.exists():
+        raise ValueError(f"Aplikasi '{app_id}' sudah ada di Store.")
+
+    app_name = re.sub(r"[-_]+", " ", source.name)
+    for suffix in sorted((*PORTABLE_ARCHIVE_SUFFIXES, ".appimage"), key=len, reverse=True):
+        if app_name.lower().endswith(suffix):
+            app_name = app_name[:-len(suffix)]
+            break
+    app_name = app_name.strip() or app_id
+
+    desktop_created = False
+    try:
+        app_root.mkdir(parents=True, exist_ok=True)
+        if source.name.lower().endswith(".appimage"):
+            with source.open("rb") as stream:
+                if stream.read(4) != b"\x7fELF":
+                    raise ValueError("File ini bukan AppImage ELF yang valid.")
+            app_dir.mkdir()
+            executable = app_dir / "application.AppImage"
+            shutil.copy2(source, executable)
+            executable.chmod(0o755)
+        elif source.name.lower().endswith(PORTABLE_ARCHIVE_SUFFIXES):
+            extract_portable_archive(source, app_dir)
+            candidates = _elf_executables(app_dir)
+            # shortcut: archives need one identifiable ELF entry point; add a chooser if multi-entry apps are needed.
+            preferred = [p for p in candidates if p.name.casefold() == app_id.casefold()]
+            if len(preferred) == 1:
+                executable = preferred[0]
+            elif len(candidates) == 1:
+                executable = candidates[0]
+            else:
+                raise ValueError("Arsip harus berisi satu executable Linux ELF yang dapat dikenali.")
+        else:
+            raise ValueError("Format belum didukung. Pilih .deb, .AppImage, atau arsip tar/zip.")
+
+        desktop_dir.mkdir(parents=True, exist_ok=True)
+        with desktop_path.open("x", encoding="utf-8") as desktop_file:
+            desktop_created = True
+            desktop_file.write(
+                "[Desktop Entry]\n"
+                "Type=Application\n"
+                f"Name={_desktop_value(app_name)}\n"
+                f"Exec={_desktop_quote(str(executable))}\n"
+                f"Path={_desktop_value(str(executable.parent))}\n"
+                "Icon=application-x-executable\n"
+                "Terminal=false\n"
+                "Categories=Utility;\n"
+            )
+        entry = {
+            "name": app_name,
+            "source_file": source.name,
+            "app_dir": str(app_dir),
+            "exec": str(executable),
+            "desktop": str(desktop_path),
+        }
+        registry[app_id] = entry
+        save_local_registry(registry, registry_path)
+        return {"id": app_id, **entry}
+    except Exception:
+        try:
+            if desktop_created:
+                desktop_path.unlink(missing_ok=True)
+        finally:
+            if app_dir.exists():
+                shutil.rmtree(app_dir)
+        raise
+
+
+def list_local_apps(registry: dict[str, dict[str, str]] | None = None) -> list[dict[str, str]]:
+    apps = registry if registry is not None else load_local_registry()
+    return [
+        {
+            "id": f"local:{app_id}",
+            "name": entry.get("name", app_id),
+            "category": "Terpasang",
+            "source": "local",
+            "package": app_id,
+            "binary": "",
+            "icon": "application-x-executable",
+            "description": f"Aplikasi portable dari {entry.get('source_file', 'file lokal')}",
+        }
+        for app_id, entry in sorted(apps.items())
+        if re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,79}", app_id)
+    ]
+
+
 def _github_api_json(url: str) -> Any:
     req = urllib.request.Request(
         url,
-        headers={"Accept": "application/vnd.github+json", "User-Agent": "FlowMint-Store/1.0"},
+        headers={"Accept": "application/vnd.github+json", "User-Agent": "ThinkFlow-Store/1.0"},
     )
     with urllib.request.urlopen(req, timeout=8) as resp:
         return json.loads(resp.read().decode("utf-8"))
+
+
+def _is_https_url(url: str) -> bool:
+    try:
+        parsed = urllib.parse.urlsplit(url)
+    except ValueError:
+        return False
+    return parsed.scheme.lower() == "https" and bool(parsed.hostname)
 
 
 def parse_github_search(data: dict, limit: int = 10) -> list[dict[str, Any]]:
@@ -212,7 +439,7 @@ def pick_github_linux_asset(release_data: dict) -> dict[str, str] | None:
         name = str(ast_item.get("name") or "")
         url = str(ast_item.get("browser_download_url") or "")
         low = name.lower()
-        if not url or any(tok in low for tok in bad_tokens):
+        if not _is_https_url(url) or any(tok in low for tok in bad_tokens):
             continue
         if low.endswith(".deb"):
             if "amd64" in low or "x86_64" in low or best_deb is None:
@@ -256,9 +483,24 @@ def is_app_installed(item: dict[str, str], flatpaks: dict[str, str], gh_reg: dic
     if src == "github":
         reg = gh_reg if gh_reg is not None else load_github_registry()
         return item["package"] in reg
+    if src == "local":
+        return item.get("package", "") in load_local_registry()
     if src == "wine-prefix":
         return pathlib.Path(item["package"]).is_dir()
     return False
+
+
+def _resolve_bin(name: str) -> str:
+    local = pathlib.Path.home() / ".local/bin" / name
+    if local.is_file():
+        return str(local)
+    found = shutil.which(name) or shutil.which(name.replace("flowmint-", "thinkflow-"))
+    if found:
+        return found
+    usr = pathlib.Path("/usr/bin") / name
+    if usr.is_file():
+        return str(usr)
+    return str(local)
 
 
 def build_install_command(item: dict[str, str], local_file: str = "") -> list[str]:
@@ -268,10 +510,24 @@ def build_install_command(item: dict[str, str], local_file: str = "") -> list[st
     if src == "flatpak":
         return ["flatpak", "install", "-y", "flathub", item["package"]]
     if src == "wine":
-        return [str(pathlib.Path.home() / ".local/bin/flowmint-wine"), local_file]
+        return [_resolve_bin("flowmint-wine"), local_file]
     if src == "apk":
-        return [str(pathlib.Path.home() / ".local/bin/flowmint-android"), "install", local_file]
+        return [_resolve_bin("flowmint-android"), "install", local_file]
     return []
+
+
+def build_local_deb_install_command(local_file: str | pathlib.Path) -> list[str]:
+    return ["pkexec", "apt", "install", "-y", str(pathlib.Path(local_file).resolve())]
+
+
+def local_file_path_from_uri(uri: str) -> pathlib.Path:
+    parsed = urllib.parse.urlsplit(uri)
+    if parsed.scheme.lower() != "file" or parsed.netloc not in ("", "localhost") or parsed.query or parsed.fragment:
+        raise ValueError("Drop hanya mendukung file lokal.")
+    path = pathlib.Path(urllib.request.url2pathname(parsed.path))
+    if not path.is_absolute():
+        raise ValueError("Lokasi file lokal tidak valid.")
+    return path
 
 
 def build_uninstall_command(item: dict[str, str], gh_reg: dict[str, dict[str, str]] | None = None) -> list[str]:
@@ -334,6 +590,14 @@ def build_launch_command(item: dict[str, Any], gh_reg: dict[str, dict[str, str]]
         entry = reg.get(item.get("package", ""), {})
         exe = entry.get("exec", "")
         return [exe] if (exe and shutil.which(exe)) or (exe and os.path.isfile(exe)) else []
+    if src == "local":
+        entry = load_local_registry().get(item.get("package", ""), {})
+        exe = pathlib.Path(entry.get("exec", "")).resolve()
+        try:
+            exe.relative_to(LOCAL_APP_DIR.resolve())
+        except ValueError:
+            return []
+        return [str(exe)] if exe.is_file() and os.access(exe, os.X_OK) else []
     return []
 
 
@@ -409,20 +673,20 @@ def list_available_updates() -> list[dict[str, str]]:
 def _http_get_json(url: str, timeout: int = 6) -> Any:
     req = urllib.request.Request(
         url,
-        headers={"Accept": "application/json", "User-Agent": "FlowMint-Store/1.0"},
+        headers={"Accept": "application/json", "User-Agent": "ThinkFlow-Store/1.0"},
     )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
 
 def download_cached_asset(url: str, dest: pathlib.Path, timeout: int = 10) -> pathlib.Path | None:
-    if not url or not url.startswith(("https://", "http://")):
+    if not _is_https_url(url):
         return None
     if dest.is_file() and dest.stat().st_size > 0:
         return dest
     try:
         dest.parent.mkdir(parents=True, exist_ok=True)
-        req = urllib.request.Request(url, headers={"User-Agent": "FlowMint-Store/1.0"})
+        req = urllib.request.Request(url, headers={"User-Agent": "ThinkFlow-Store/1.0"})
         tmp = dest.with_suffix(".tmp")
         with urllib.request.urlopen(req, timeout=timeout) as resp, tmp.open("wb") as out_f:
             shutil.copyfileobj(resp, out_f)
@@ -896,6 +1160,12 @@ def run_gui() -> int:
             self.set_default_size(1060, 680)
             self.set_position(Gtk.WindowPosition.CENTER)
             self.set_icon_name("system-software-install")
+            self.drag_dest_set(
+                Gtk.DestDefaults.ALL,
+                [Gtk.TargetEntry.new("text/uri-list", 0, 0)],
+                Gdk.DragAction.COPY,
+            )
+            self.connect("drag-data-received", self._on_linux_file_drop)
 
             self._catalog = load_catalog()
             self._flatpaks = get_installed_flatpaks()
@@ -948,6 +1218,7 @@ def run_gui() -> int:
                 ("Multimedia", "applications-multimedia-symbolic", "Kreasi & Media"),
                 ("Pengembangan", "applications-development-symbolic", "Pengembangan"),
                 ("Browser", "web-browser-symbolic", "Peramban"),
+                ("Linux (Berkas)", "system-software-install-symbolic", "Berkas Linux"),
                 ("Windows (Wine)", "application-x-executable-symbolic", "Windows (Wine)"),
                 ("Android (APK)", "phone-symbolic", "Android (APK)"),
             ]
@@ -1245,6 +1516,7 @@ def run_gui() -> int:
                         "icon": "emblem-downloads",
                         "description": f"GitHub Release ({ginfo.get('tag', 'terpasang')}) • {slug}",
                     })
+                items.extend(list_local_apps())
                 items.extend(list_wine_prefixes())
                 if q:
                     items = [i for i in items if q in i["name"].lower() or q in i["description"].lower()]
@@ -1421,7 +1693,7 @@ def run_gui() -> int:
                     box.pack_end(rm_btn, False, False, 0)
                 return box
 
-            btn_label = "Pilih File..." if item["source"] in ("wine", "apk") else ("Pasang Sekarang" if detail else "Dapatkan")
+            btn_label = "Pilih File..." if item["source"] in ("wine", "apk", "portable") else ("Pasang Sekarang" if detail else "Dapatkan")
             get_btn = Gtk.Button(label=btn_label)
             get_btn.get_style_context().add_class("fs-pill-get")
             get_btn.set_sensitive(not self._busy)
@@ -1883,8 +2155,113 @@ def run_gui() -> int:
             if cmd:
                 self._run_stream(cmd, f"Memperbarui {item['name']} ({item['source']})", item, action="update")
 
+        def _install_local_portable(self, local_file: str):
+            self._busy = True
+            self._spinner.show()
+            self._spinner.start()
+            self._status.set_text("Memeriksa dan menyiapkan aplikasi lokal...")
+            self._render_items()
+
+            def worker():
+                try:
+                    entry = install_local_linux_app(local_file)
+                except Exception as exc:
+                    GLib.idle_add(self._local_portable_done, None, str(exc))
+                else:
+                    GLib.idle_add(self._local_portable_done, entry, "")
+
+            threading.Thread(target=worker, daemon=True).start()
+
+        def _local_portable_done(self, entry: dict[str, str] | None, error: str):
+            self._busy = False
+            self._spinner.stop()
+            self._spinner.hide()
+            if entry is None:
+                self._status.set_text(f"Gagal memasang file lokal: {error}")
+                self._render_items()
+            else:
+                self._status.set_text(f"Aplikasi lokal terpasang: {entry['name']}")
+                self._select_category("Terpasang")
+            return False
+
+        def _install_local_linux_file(self, local_file: str) -> bool:
+            path = pathlib.Path(local_file)
+            if not path.is_file():
+                self._status.set_text("File lokal tidak ditemukan atau bukan file biasa.")
+                return False
+            lower_name = path.name.lower()
+            if lower_name.endswith(".deb"):
+                try:
+                    package = subprocess.run(
+                        ["dpkg-deb", "-f", str(path), "Package"],
+                        capture_output=True, text=True, check=True,
+                    ).stdout.strip()
+                except (OSError, subprocess.CalledProcessError) as exc:
+                    self._status.set_text(f"File .deb tidak valid atau dpkg-deb tidak tersedia: {exc}")
+                    return False
+                if not re.fullmatch(r"[a-z0-9][a-z0-9+.-]*", package):
+                    self._status.set_text("Nama paket .deb tidak valid.")
+                    return False
+                deb_item = {
+                    "id": f"apt:{package}", "name": package, "category": "Terpasang",
+                    "source": "apt", "package": package, "binary": "",
+                    "icon": "package-x-generic", "description": "Paket lokal yang dipasang melalui APT.",
+                }
+                self._run_stream(
+                    build_local_deb_install_command(path),
+                    f"Memasang {package} (.deb lokal)",
+                    deb_item,
+                    action="install",
+                )
+                return True
+            if lower_name.endswith((".appimage", *PORTABLE_ARCHIVE_SUFFIXES)):
+                self._install_local_portable(str(path))
+                return True
+            self._status.set_text("Format tidak didukung. Pilih .deb, .AppImage, atau arsip tar/zip.")
+            return False
+
+        def _on_linux_file_drop(self, _widget, context, _x, _y, selection_data, _info, time):
+            uris = [uri for uri in (selection_data.get_uris() or []) if uri]
+            success = False
+            if self._busy:
+                self._status.set_text("Tunggu pemasangan saat ini selesai sebelum menambahkan file lain.")
+            elif len(uris) != 1:
+                self._status.set_text("Lepaskan satu file Linux saja ke Store.")
+            else:
+                try:
+                    local_path = local_file_path_from_uri(uris[0])
+                except ValueError as exc:
+                    self._status.set_text(str(exc))
+                else:
+                    success = self._install_local_linux_file(str(local_path))
+            Gtk.drag_finish(context, success, False, time)
+            return False
+
         def _on_install(self, item: dict[str, Any]):
             local_file = ""
+            if item["source"] == "portable":
+                fc = Gtk.FileChooserDialog(
+                    title="Pilih paket atau aplikasi Linux",
+                    parent=self,
+                    action=Gtk.FileChooserAction.OPEN,
+                )
+                fc.add_buttons(Gtk.STOCK_CANCEL, Gtk.ResponseType.CANCEL, Gtk.STOCK_OPEN, Gtk.ResponseType.OK)
+                flt = Gtk.FileFilter()
+                flt.set_name("Paket Linux (.deb, AppImage, tar, zip)")
+                for pattern in (
+                    "*.deb", "*.AppImage", "*.appimage", "*.tar.gz", "*.tgz",
+                    "*.tar.xz", "*.tar.bz2", "*.tar", "*.zip",
+                ):
+                    flt.add_pattern(pattern)
+                fc.add_filter(flt)
+                resp = fc.run()
+                local_file = fc.get_filename() or ""
+                fc.destroy()
+                if resp != Gtk.ResponseType.OK or not local_file:
+                    return
+                self._install_local_linux_file(local_file)
+                return
+
             if item["source"] in ("wine", "apk"):
                 fc = Gtk.FileChooserDialog(
                     title=f"Pilih file untuk {item['name']}",
@@ -1947,7 +2324,7 @@ def run_gui() -> int:
                     app_dir = GITHUB_APP_DIR / safe_slug
                     app_dir.mkdir(parents=True, exist_ok=True)
                     dest = app_dir / asset["name"]
-                    req = urllib.request.Request(asset["url"], headers={"User-Agent": "FlowMint-Store/1.0"})
+                    req = urllib.request.Request(asset["url"], headers={"User-Agent": "ThinkFlow-Store/1.0"})
                     with urllib.request.urlopen(req, timeout=60) as resp, dest.open("wb") as out_f:
                         total_len = int(resp.headers.get("Content-Length") or 0)
                         dl_bytes = 0
@@ -2026,7 +2403,12 @@ def run_gui() -> int:
                 transient_for=self, flags=0, message_type=Gtk.MessageType.WARNING,
                 buttons=Gtk.ButtonsType.YES_NO, text=f"Hapus '{item['name']}'?",
             )
-            dlg.format_secondary_text(f"Sumber: {item['source']} ({item['package']})")
+            details = (
+                "Folder aplikasi lokal akan dihapus, termasuk data yang disimpan di sana."
+                if item["source"] == "local"
+                else f"Sumber: {item['source']} ({item['package']})"
+            )
+            dlg.format_secondary_text(details)
             resp = dlg.run()
             dlg.destroy()
             if resp != Gtk.ResponseType.YES:
@@ -2037,6 +2419,30 @@ def run_gui() -> int:
                 if target.is_dir():
                     shutil.rmtree(target)
                 self._status.set_text(f"Prefix Wine dihapus: {target.name}")
+                self._render_items()
+                return
+
+            if item["source"] == "local":
+                app_id = item.get("package", "")
+                if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,79}", app_id):
+                    self._status.set_text("ID aplikasi lokal tidak valid.")
+                    return
+                registry = load_local_registry()
+                if app_id not in registry:
+                    self._status.set_text("Aplikasi lokal tidak ditemukan di registry.")
+                    return
+                app_dir = LOCAL_APP_DIR / app_id
+                desktop_path = LOCAL_APP_DESKTOP_DIR / f"thinkflow-local-{app_id}.desktop"
+                try:
+                    if app_dir.is_dir():
+                        shutil.rmtree(app_dir)
+                    desktop_path.unlink(missing_ok=True)
+                    registry.pop(app_id)
+                    save_local_registry(registry)
+                except OSError as exc:
+                    self._status.set_text(f"Gagal menghapus aplikasi lokal: {exc}")
+                    return
+                self._status.set_text(f"Aplikasi lokal dihapus: {item['name']}")
                 self._render_items()
                 return
 

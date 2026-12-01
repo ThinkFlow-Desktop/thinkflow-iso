@@ -208,6 +208,10 @@ def run_cmd(args: list[str], timeout: int = 4) -> str:
         return ""
 
 
+def installed_app_version() -> str:
+    return run_cmd(["dpkg-query", "-W", "-f=${Version}", "thinkflow-settings"]) or "Development build"
+
+
 def collect_system_info() -> dict[str, str]:
     os_name = "Linux Mint"
     os_release = pathlib.Path("/etc/os-release")
@@ -256,7 +260,7 @@ def check_apt_updates_dry() -> str:
     pkgs = [ln for ln in out.splitlines() if "/" in ln]
     if not pkgs:
         return "Sistem sudah mutakhir (0 paket menunggu pembaruan)."
-    return f"Tersedia {len(pkgs)} pembaruan paket. Buka FlowMint Update untuk meninjau & memasang."
+    return f"Tersedia {len(pkgs)} pembaruan paket. Buka ThinkFlow Update untuk meninjau & memasang."
 
 
 def split_nmcli(line: str) -> list[str]:
@@ -373,8 +377,21 @@ def run_gui(start_page: str | None = None) -> int:
     gi.require_version("GdkPixbuf", "2.0")
     from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk
 
-    mode_bin = str(pathlib.Path.home() / ".local/bin/flowmint-mode")
     bin_dir = pathlib.Path.home() / ".local/bin"
+
+    def resolve_flow_bin(name: str) -> str | None:
+        local = bin_dir / name
+        if local.is_file():
+            return str(local)
+        found = shutil.which(name) or shutil.which(name.replace("flowmint-", "thinkflow-"))
+        if found:
+            return found
+        usr = pathlib.Path("/usr/bin") / name
+        if usr.is_file():
+            return str(usr)
+        return None
+
+    mode_bin = resolve_flow_bin("flowmint-mode") or str(bin_dir / "flowmint-mode")
     schema_src = Gio.SettingsSchemaSource.get_default()
     settings_cache: dict[str, object] = {}
 
@@ -801,7 +818,10 @@ def run_gui(start_page: str | None = None) -> int:
                 sw.connect("notify::active", lambda s, _p, it=item: set_autostart_enabled(it, s.get_active()))
                 self._add_row("apps", card2, str(item["name"]), "", sw, "startup autostart mulai")
             card3 = self._new_section("apps", page, "Kelola Aplikasi")
-            self._add_row("apps", card3, "FlowMint Store", "Pasang & copot aplikasi", self._btn("Buka", lambda _w: spawn([str(bin_dir / "flowmint-store")])), "store install")
+            store_bin = resolve_flow_bin("flowmint-store")
+            store_btn = self._btn("Buka", lambda _w, b=store_bin: spawn([b]) if b else None)
+            store_btn.set_sensitive(bool(store_bin))
+            self._add_row("apps", card3, "ThinkFlow Store", "Pasang & copot aplikasi", store_btn, "store install")
 
         # ----- time & language -----
         def _extra_time(self, page):
@@ -849,11 +869,38 @@ def run_gui(start_page: str | None = None) -> int:
             lbl.set_line_wrap(True)
             lbl.set_max_width_chars(46)
             self._add_row("update", card, "Status paket", "Pembaruan hanya dipasang atas pilihan Anda; tanpa telemetry", lbl, "update upgrade")
-            self._add_row("update", card, "FlowMint Update", "Tinjau & pasang pembaruan", self._btn("Buka", lambda _w: spawn([str(bin_dir / "flowmint-update")])), "update")
+            upd_bin = resolve_flow_bin("flowmint-update")
+            upd_btn = self._btn("Buka", lambda _w, b=upd_bin: spawn([b]) if b else None)
+            upd_btn.set_sensitive(bool(upd_bin))
+            self._add_row("update", card, "ThinkFlow Update", "Tinjau & pasang pembaruan", upd_btn, "update")
             card2 = self._new_section("update", page, "Alat Sistem")
-            self._add_row("update", card2, "Task Manager", "Ctrl+Shift+Esc", self._btn("Buka", lambda _w: spawn([str(bin_dir / "flowmint-taskmanager")])), "proses cpu")
-            self._add_row("update", card2, "Driver", "Driver perangkat keras", self._btn("Buka", lambda _w: spawn([str(bin_dir / "flowmint-drivers")])), "driver gpu")
+            tm_bin = resolve_flow_bin("flowmint-taskmanager")
+            tm_btn = self._btn("Buka", lambda _w, b=tm_bin: spawn([b]) if b else None)
+            tm_btn.set_sensitive(bool(tm_bin))
+            self._add_row("update", card2, "Task Manager", "Ctrl+Shift+Esc", tm_btn, "proses cpu")
+            drv_bin = resolve_flow_bin("flowmint-drivers")
+            drv_btn = self._btn("Buka", lambda _w, b=drv_bin: spawn([b]) if b else None)
+            drv_btn.set_sensitive(bool(drv_bin))
+            self._add_row("update", card2, "Driver", "Driver perangkat keras", drv_btn, "driver gpu")
             self._add_row("update", card2, "Resolusi & monitor", "Layar & multi-monitor", self._tool_btn("Buka", [["cinnamon-settings", "display"], ["gnome-control-center", "display"], ["xfce4-display-settings"], ["arandr"]]), "resolusi monitor display")
+            card3 = self._new_section("update", page, "Tentang ThinkFlow")
+            self._add_row(
+                "update", card3, "ThinkFlow", "Lapisan desktop Linux dan rangkaian aplikasi GTK3",
+                self._btn("Tentang", self._show_about), "about versi lisensi",
+            )
+
+        def _show_about(self, _widget=None):
+            dlg = Gtk.AboutDialog(transient_for=self, modal=True)
+            dlg.set_program_name("ThinkFlow")
+            dlg.set_version(installed_app_version())
+            dlg.set_comments("Lapisan desktop dan aplikasi GTK3 untuk distribusi berbasis Debian/Ubuntu.")
+            dlg.set_website("https://github.com/ThinkFlow-Desktop/thinkflow-iso")
+            dlg.set_website_label("Repositori ThinkFlow")
+            dlg.set_license("GPL-3.0-or-later")
+            dlg.set_wrap_license(True)
+            dlg.set_logo_icon_name("preferences-system")
+            dlg.run()
+            dlg.destroy()
 
         # ---------- navigation & search ----------
         def _on_nav_selected(self, _lb, row):

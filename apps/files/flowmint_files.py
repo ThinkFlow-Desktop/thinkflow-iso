@@ -981,6 +981,8 @@ class FilePane(Gtk.Box):
         self.pack_start(self.git_bar, False, False, 0)
 
         self.content_stack = Gtk.Stack()
+        self.content_stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+        self.content_stack.set_transition_duration(110)
         self.pack_start(self.content_stack, True, True, 0)
 
         self.home_scroll = Gtk.ScrolledWindow()
@@ -2015,6 +2017,8 @@ class FlowMintFilesWindow(Gtk.Window):
         body.pack2(right_split, True, False)
 
         self.tab_stack = Gtk.Stack()
+        self.tab_stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+        self.tab_stack.set_transition_duration(110)
         right_split.pack1(self.tab_stack, True, False)
 
         self.preview_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
@@ -2167,7 +2171,7 @@ class FlowMintFilesWindow(Gtk.Window):
         self._rebuild_bookmark_menu()
 
         m_help = add_menu("Bantuan")
-        item(m_help, "Tentang FlowMint Files", lambda: self._show_about())
+        item(m_help, "Tentang ThinkFlow Files", lambda: self._show_about())
         return mb
 
     def _rebuild_bookmark_menu(self) -> None:
@@ -2216,10 +2220,10 @@ class FlowMintFilesWindow(Gtk.Window):
     def _show_about(self) -> None:
         dlg = Gtk.MessageDialog(
             transient_for=self, flags=0, message_type=Gtk.MessageType.INFO, buttons=Gtk.ButtonsType.OK,
-            text="FlowMint Files",
+            text="ThinkFlow Files",
         )
         dlg.format_secondary_text(
-            "Pengelola berkas mandiri untuk FlowMint (GTK3 + GIO/GVfs).\n"
+            "Pengelola berkas mandiri untuk ThinkFlow (GTK3 + GIO/GVfs).\n"
             "Pintasan: Backspace (Kembali), F3 (Dual Pane), Spasi (Pratinjau), Ctrl+H (Hidden), Ctrl+L (Path)."
         )
         dlg.run()

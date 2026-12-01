@@ -10,16 +10,16 @@ import sys
 
 
 def choose_deb_installer(pkg: pathlib.Path) -> list[str]:
-    if shutil.which("gdebi-gtk"):
-        return ["gdebi-gtk", str(pkg)]
-    if shutil.which("mintinstall"):
-        return ["mintinstall", str(pkg)]
+    for tool in ("gdebi-gtk", "mintinstall", "gnome-software", "plasma-discover"):
+        if shutil.which(tool):
+            return [tool, str(pkg)]
     return ["xdg-open", str(pkg)]
 
 
 def choose_flatpak_installer(pkg: pathlib.Path) -> list[str]:
-    if shutil.which("mintinstall"):
-        return ["mintinstall", str(pkg)]
+    for tool in ("mintinstall", "gnome-software", "plasma-discover"):
+        if shutil.which(tool):
+            return [tool, str(pkg)]
     if shutil.which("flatpak"):
         return ["flatpak", "install", "--user", str(pkg)]
     return ["xdg-open", str(pkg)]
@@ -40,6 +40,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.dry_run:
         print(f"[dry-run] {' '.join(cmd)}")
         return 0
+
+    if not shutil.which(cmd[0]):
+        print(f"ThinkFlow Linux: pembuka paket tidak ditemukan ({cmd[0]}).", file=sys.stderr)
+        return 1
 
     subprocess.Popen(cmd)
     return 0

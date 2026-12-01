@@ -1439,7 +1439,7 @@ def run_gui() -> int:
             keep_above = Gtk.CheckButton(label="Selalu di atas")
             keep_above.connect("toggled", lambda button: self.set_keep_above(button.get_active()))
             box.pack_start(keep_above, False, False, 0)
-            box.pack_start(Gtk.Label(label="FlowMint Task Manager · GTK3 · data proses lokal, tanpa telemetry.", xalign=0), False, False, 0)
+            box.pack_start(Gtk.Label(label="ThinkFlow Task Manager · GTK3 · data proses lokal, tanpa telemetry.", xalign=0), False, False, 0)
             return box
 
         def _refresh_services(self):

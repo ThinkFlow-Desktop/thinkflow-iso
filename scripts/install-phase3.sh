@@ -42,7 +42,7 @@ base = f"/org/cinnamon/desktop/keybindings/custom-keybindings/{slot}/"
 cmd_path = str(pathlib.Path.home() / ".local/bin/flowmint-taskmanager")
 
 # Write entry properties FIRST so Cinnamon sees complete values when custom-list changes
-subprocess.run(["dconf", "write", f"{base}name", "'FlowMint Task Manager'"], check=False)
+subprocess.run(["dconf", "write", f"{base}name", "'ThinkFlow Task Manager'"], check=False)
 subprocess.run(["dconf", "write", f"{base}command", f"'{cmd_path}'"], check=False)
 subprocess.run(["dconf", "write", f"{base}binding", "['<Primary><Shift>Escape']"], check=False)
 

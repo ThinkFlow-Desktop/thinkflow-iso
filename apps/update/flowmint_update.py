@@ -272,8 +272,8 @@ def run_daily_notify() -> int:
         subprocess.run([
             "notify-send",
             "-i", "system-software-update",
-            "FlowMint Update",
-            f"Tersedia {len(updates)} pembaruan paket{extra}. Buka FlowMint Update untuk meninjau & memasang.",
+            "ThinkFlow Update",
+            f"Tersedia {len(updates)} pembaruan paket{extra}. Buka ThinkFlow Update untuk meninjau & memasang.",
         ], check=False)
     print(f"updates_available={len(updates)}")
     return 0
@@ -541,7 +541,7 @@ def run_gui() -> int:
 
             note = Gtk.Label(
                 label=(
-                    "FlowMint Update memakai systemd --user timer (flowmint-update-check.timer) "
+                    "ThinkFlow Update memakai systemd --user timer (flowmint-update-check.timer) "
                     "sehingga tidak ada ikon tray yang terus memakan RAM di latar belakang, "
                     "dan tidak pernah memasang pembaruan tanpa persetujuan Anda."
                 ),

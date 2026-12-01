@@ -5,7 +5,9 @@
 import importlib.util
 import pathlib
 import subprocess
+import tempfile
 import unittest
+from unittest.mock import patch
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -23,8 +25,12 @@ class TestPhase5(unittest.TestCase):
         st = load_module("flowmint_store", REPO_ROOT / "apps/store/flowmint_store.py")
         catalog = st.load_catalog(REPO_ROOT / "apps/store/catalog.json")
         sources = {item["source"] for item in catalog}
-        self.assertEqual(sources, {"apt", "flatpak", "wine", "apk"})
+        self.assertEqual(sources, {"apt", "flatpak", "wine", "apk", "portable"})
         self.assertIn("apt-get", st.build_install_command({"source": "apt", "package": "vlc"}))
+        self.assertEqual(
+            st.build_local_deb_install_command("/tmp/sample package.deb"),
+            ["pkexec", "apt", "install", "-y", "/tmp/sample package.deb"],
+        )
         self.assertIn("flathub", st.build_install_command({"source": "flatpak", "package": "com.obsproject.Studio"}))
         self.assertIn("demo.exe", " ".join(st.build_install_command({"source": "wine", "package": ""}, "demo.exe")))
         self.assertIn("demo.apk", " ".join(st.build_install_command({"source": "apk", "package": ""}, "demo.apk")))
@@ -55,10 +61,16 @@ class TestPhase5(unittest.TestCase):
         })
         self.assertEqual(asset["kind"], "deb")
         self.assertEqual(asset["tag"], "v1.2.0")
+        self.assertIsNone(st.pick_github_linux_asset({
+            "tag_name": "v1.2.0",
+            "assets": [{"name": "app-amd64.deb", "browser_download_url": "http://example.com/app.deb"}],
+        }))
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(st.urllib.request, "urlopen") as urlopen:
+            self.assertIsNone(st.download_cached_asset("http://example.com/icon.png", pathlib.Path(tmp) / "icon.png"))
+            urlopen.assert_not_called()
 
         # Official badge, user count, AppStream parser, progress parser, update cmd, & local icon
-        import tempfile
-
         self.assertEqual(st.is_item_official({"source": "flatpak", "package": "com.obsproject.Studio"}, {"verified": True, "verified_label": "Terverifikasi resmi (obsproject.com)"})[0], True)
         self.assertEqual(st.is_item_official({"source": "apt", "official": True, "developer": "Mozilla"}), (True, "Resmi dari Mozilla"))
         self.assertEqual(st.is_item_official({"source": "github", "package": "obsproject/obs-studio", "owner_type": "Organization"})[0], True)
@@ -102,6 +114,73 @@ class TestPhase5(unittest.TestCase):
             ico_file.write_bytes(b"PNG")
             found = st.resolve_local_official_icon({"source": "apt", "flathub_id": "com.obsproject.Studio"}, icon_dirs=(troot,), cache_dir=troot)
             self.assertEqual(found, ico_file)
+
+    def test_local_linux_app_import_and_archive_safety(self):
+        import io
+        import stat
+        import tarfile
+        import zipfile
+
+        st = load_module("flowmint_store_local", REPO_ROOT / "apps/store/flowmint_store.py")
+        self.assertEqual(
+            st.local_file_path_from_uri("file:///tmp/Demo%20App.AppImage"),
+            pathlib.Path("/tmp/Demo App.AppImage"),
+        )
+        with self.assertRaises(ValueError):
+            st.local_file_path_from_uri("file://remote-host/tmp/app.AppImage")
+        with self.assertRaises(ValueError):
+            st.local_file_path_from_uri("https://example.com/app.AppImage")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            app_root = root / "apps"
+            desktop_dir = root / "desktop"
+            registry_path = root / "registry.json"
+
+            appimage = root / "Demo.AppImage"
+            appimage.write_bytes(b"\x7fELF" + b"\0" * 32)
+            entry = st.install_local_linux_app(
+                appimage, app_root=app_root, desktop_dir=desktop_dir, registry_path=registry_path,
+            )
+            self.assertTrue(pathlib.Path(entry["exec"]).is_file())
+            self.assertTrue(pathlib.Path(entry["exec"]).stat().st_mode & 0o111)
+            self.assertIn('Name=Demo', pathlib.Path(entry["desktop"]).read_text(encoding="utf-8"))
+            self.assertEqual(st.load_local_registry(registry_path)["demo"]["source_file"], "Demo.AppImage")
+
+            archive = root / "archive.tar.gz"
+            with tarfile.open(archive, "w:gz") as tar:
+                data = b"\x7fELF" + b"\0" * 32
+                member = tarfile.TarInfo("bin/archive")
+                member.mode = 0o755
+                member.size = len(data)
+                tar.addfile(member, io.BytesIO(data))
+            extracted = st.extract_portable_archive(archive, root / "extracted")
+            self.assertEqual(st._elf_executables(extracted), [extracted / "bin/archive"])
+            archived_app = st.install_local_linux_app(
+                archive, app_root=app_root, desktop_dir=desktop_dir, registry_path=registry_path,
+            )
+            self.assertTrue(pathlib.Path(archived_app["exec"]).is_file())
+
+            malicious = root / "malicious.tar.gz"
+            with tarfile.open(malicious, "w:gz") as tar:
+                data = b"outside"
+                member = tarfile.TarInfo("../outside")
+                member.size = len(data)
+                tar.addfile(member, io.BytesIO(data))
+            with self.assertRaises(ValueError):
+                st.extract_portable_archive(malicious, root / "rejected")
+            self.assertFalse((root / "outside").exists())
+            self.assertFalse((root / "rejected").exists())
+
+            linked = root / "linked.zip"
+            link = zipfile.ZipInfo("link")
+            link.create_system = 3
+            link.external_attr = (stat.S_IFLNK | 0o777) << 16
+            with zipfile.ZipFile(linked, "w") as archive_file:
+                archive_file.writestr(link, "../../outside")
+            with self.assertRaises(ValueError):
+                st.extract_portable_archive(linked, root / "rejected-link")
+            self.assertFalse((root / "rejected-link").exists())
 
     def test_drivers_lspci_parser(self):
         dr = load_module("flowmint_drivers", REPO_ROOT / "apps/drivers/flowmint_drivers.py")
@@ -188,6 +267,56 @@ class TestPhase5(unittest.TestCase):
             info = subprocess.run(["dpkg-deb", "--info", str(deb)], capture_output=True, text=True, check=True).stdout
             self.assertIn("thinkflow-hud", info)
             self.assertNotIn("thinkflow-shell", info)
+
+    def test_cross_distro_portability_fallbacks(self):
+        import importlib.machinery
+        import importlib.util
+        import os
+        from unittest.mock import patch
+
+        loader = importlib.machinery.SourceFileLoader("flowmint_mode_port", str(REPO_ROOT / "scripts/flowmint-mode"))
+        spec = importlib.util.spec_from_loader("flowmint_mode_port", loader)
+        mode = importlib.util.module_from_spec(spec)
+        loader.exec_module(mode)
+        self.assertIn(mode.pick_gtk_theme(("__nonexistent_theme__",), "Adwaita-dark"), ("Adwaita-dark",))
+
+        ll = load_module("flowmint_linux_port", REPO_ROOT / "apps/app-worlds/flowmint_linux_launcher.py")
+        with patch.object(ll.shutil, "which", side_effect=lambda name: "/usr/bin/gnome-software" if name == "gnome-software" else None):
+            self.assertEqual(ll.choose_deb_installer(pathlib.Path("/tmp/a.deb")), ["gnome-software", "/tmp/a.deb"])
+            self.assertEqual(ll.choose_flatpak_installer(pathlib.Path("/tmp/a.flatpakref")), ["gnome-software", "/tmp/a.flatpakref"])
+
+        stats = load_module("flowmint_stats_port", REPO_ROOT / "desktop/conky/stats.py")
+        stats._DESKTOP_CACHE = None
+        with patch.dict(os.environ, {"XDG_CURRENT_DESKTOP": "GNOME"}, clear=False):
+            self.assertEqual(stats.read_desktop(), "GNOME")
+        stats._DESKTOP_CACHE = None
+
+    def test_hud_shell_separation_and_runtime_symlinks(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            for pkg in ("thinkflow-hud", "thinkflow-shell", "thinkflow-store", "thinkflow-runtime"):
+                res = subprocess.run(
+                    ["bash", str(REPO_ROOT / "packaging/build-debs.sh"), pkg, "1.0.0", tmp],
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(res.returncode, 0, res.stderr)
+
+            hud_contents = subprocess.run(["dpkg-deb", "-c", str(pathlib.Path(tmp) / "thinkflow-hud_1.0.0_all.deb")], capture_output=True, text=True, check=True).stdout
+            self.assertNotIn("panel-applet", hud_contents)
+            self.assertNotIn("lyrics/extension", hud_contents)
+
+            shell_contents = subprocess.run(["dpkg-deb", "-c", str(pathlib.Path(tmp) / "thinkflow-shell_1.0.0_all.deb")], capture_output=True, text=True, check=True).stdout
+            self.assertIn("cinnamon-applets", shell_contents)
+            self.assertIn("cinnamon-extensions", shell_contents)
+
+            store_info = subprocess.run(["dpkg-deb", "--info", str(pathlib.Path(tmp) / "thinkflow-store_1.0.0_all.deb")], capture_output=True, text=True, check=True).stdout
+            self.assertIn("pkexec | policykit-1", store_info)
+
+            rt_contents = subprocess.run(["dpkg-deb", "-c", str(pathlib.Path(tmp) / "thinkflow-runtime_1.0.0_all.deb")], capture_output=True, text=True, check=True).stdout
+            self.assertIn("./usr/bin/thinkflow-wine", rt_contents)
+            self.assertIn("./usr/bin/thinkflow-android", rt_contents)
 
 
 if __name__ == "__main__":

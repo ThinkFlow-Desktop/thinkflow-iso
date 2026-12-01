@@ -6,6 +6,7 @@ import ast
 import json
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 
@@ -18,12 +19,22 @@ STATE_FILE = CONFIG_HOME / "flowmint" / "eco-state.json"
 DESKTOP_COMMAND = pathlib.Path.home() / ".local" / "bin" / "flowmint-desktop"
 
 
-def _has_cinnamon() -> bool:
+def _has_schema(schema: str) -> bool:
     return subprocess.run(
-        ["gsettings", "list-keys", "org.cinnamon"],
+        ["gsettings", "list-keys", schema],
         capture_output=True,
         check=False,
     ).returncode == 0
+
+
+def _has_cinnamon() -> bool:
+    return _has_schema("org.cinnamon")
+
+
+def _resolve_desktop_command() -> str | None:
+    if DESKTOP_COMMAND.is_file():
+        return str(DESKTOP_COMMAND)
+    return shutil.which("flowmint-desktop") or shutil.which("thinkflow-desktop")
 
 
 def _get(schema: str, key: str) -> str:
@@ -62,12 +73,17 @@ def _save_state(state: dict[str, object]) -> None:
 
 def set_eco(enabled: bool) -> None:
     has_cinnamon = _has_cinnamon()
+    has_gnome_iface = _has_schema("org.gnome.desktop.interface")
+    has_cinnamon_iface = has_cinnamon and _has_schema("org.cinnamon.desktop.interface")
+    desktop_cmd = _resolve_desktop_command()
     if enabled:
         extensions = _extensions() if has_cinnamon else []
+        gnome_anim = _get("org.gnome.desktop.interface", "enable-animations") == "true" if has_gnome_iface else True
         state: dict[str, object] = {
             "blur_enabled": BLUR_UUID in extensions,
             "corners_enabled": CORNERS_UUID in extensions,
-            "desktop_effects": (_get("org.cinnamon", "desktop-effects") == "true") if has_cinnamon else (_get("org.gnome.desktop.interface", "enable-animations") == "true"),
+            "desktop_effects": (_get("org.cinnamon", "desktop-effects") == "true") if has_cinnamon else gnome_anim,
+            "cinnamon_animations": (_get("org.cinnamon.desktop.interface", "enable-animations") == "true") if has_cinnamon_iface else True,
         }
         if STATE_FILE.exists():
             try:
@@ -76,16 +92,19 @@ def set_eco(enabled: bool) -> None:
                     state["blur_enabled"] = bool(prev.get("blur_enabled") or state["blur_enabled"])
                     state["corners_enabled"] = bool(prev.get("corners_enabled", True) or state["corners_enabled"])
                     state["desktop_effects"] = bool(prev.get("desktop_effects") or state["desktop_effects"])
+                    state["cinnamon_animations"] = bool(prev.get("cinnamon_animations", True) or state["cinnamon_animations"])
             except (OSError, json.JSONDecodeError):
                 pass
         _save_state(state)
-        if DESKTOP_COMMAND.is_file():
-            subprocess.run([str(DESKTOP_COMMAND), "stop"], check=False)
+        if desktop_cmd:
+            subprocess.run([desktop_cmd, "stop"], check=False)
         if has_cinnamon:
             extensions = [item for item in _extensions() if item not in GPU_EXTENSION_UUIDS]
             _set("org.cinnamon", "enabled-extensions", _format_extensions(extensions))
             _set("org.cinnamon", "desktop-effects", "false")
-        else:
+            if has_cinnamon_iface:
+                _set("org.cinnamon.desktop.interface", "enable-animations", "false")
+        elif has_gnome_iface:
             _set("org.gnome.desktop.interface", "enable-animations", "false")
         print("Mode hemat aktif.")
         return
@@ -108,11 +127,17 @@ def set_eco(enabled: bool) -> None:
             extensions.append(CORNERS_UUID)
         _set("org.cinnamon", "enabled-extensions", _format_extensions(extensions))
         _set("org.cinnamon", "desktop-effects", "true" if state["desktop_effects"] else "false")
-    else:
+        if has_cinnamon_iface:
+            _set(
+                "org.cinnamon.desktop.interface",
+                "enable-animations",
+                "true" if state.get("cinnamon_animations", True) else "false",
+            )
+    elif has_gnome_iface:
         _set("org.gnome.desktop.interface", "enable-animations", "true" if state["desktop_effects"] else "false")
     STATE_FILE.unlink()
-    if DESKTOP_COMMAND.is_file():
-        subprocess.run([str(DESKTOP_COMMAND), "start"], check=False)
+    if desktop_cmd:
+        subprocess.run([desktop_cmd, "start"], check=False)
     print("Mode hemat nonaktif; desktop dipulihkan.")
 
 

@@ -3,7 +3,7 @@
 Type=Application
 Name=ThinkFlow Files
 GenericName=File Manager
-Comment=Pengelola berkas modern bergaya Files dengan mesin GIO/GVfs untuk FlowMint
+Comment=Pengelola berkas modern bergaya Files dengan mesin GIO/GVfs untuk ThinkFlow
 Exec=flowmint-files %U
 Icon=system-file-manager
 Terminal=false
